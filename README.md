@@ -22,6 +22,7 @@ AutoSZUWeb 是深圳大学校园网后台自动认证工具。配置账号后，
 ## 功能
 
 - 后台常驻、断网自动重连；
+- v1.5.0 起，正式构建可后台验证 GitHub Release 签名并自动升级，启动失败自动回滚；`--version` 查询本机版本，`--check-update` 检查线上版本；
 - 教学/办公区 SRun + 宿舍区 ePortal 双认证；
 - 命令行手动认证：`AutoSZUWeb 卡号 密码` 认证一次后退出；
 - 后台自动认证开关：`--auto true|false` 写入 `setting.json` 的 `AutoAuth` 字段，运行中的实例约 10 秒内生效；
@@ -150,6 +151,21 @@ AutoSZUWeb.app/Contents/MacOS/AutoSZUWeb --uninstall
 - 命令行手动认证的密码以明文传递，会留在 Shell 历史与进程列表中，仅建议手动临时使用；
 - 凭据不会上传到第三方，但校园认证请求本身按照校园网协议发送给校内认证服务器；
 - 与当前用户处于同一安全上下文的恶意程序仍可能调用平台凭据 API，应保证设备安全。
+
+## 升级与发布
+
+从 v1.4 或更早版本升级需先退出旧进程并手动覆盖一次，保留配置和密钥。[更新指引](docs/user_manual.md#5-更新)
+
+### 正式发布
+
+CMake 的项目版本生成 Windows 文件版本、运行时版本及 macOS bundle 版本。DMG 从实际 bundle 读取版本。维护者准备正式版本时，先提交对应源码，再推送匹配的 `vX.Y.Z` 标签。标签工作流会构建并测试 Windows x64、macOS arm64 与 x86_64，公证 macOS 包，在同一草稿 Release 中上传三个安装包、签名清单和签名，核对资产后再公开。
+
+| GitHub Actions 配置 | 内容 |
+|---|---|
+| Variables | `AUTOSZUWEB_UPDATE_KEY` 为 Ed25519 原始公钥的 64 位十六进制字符串。另设 `APPLE_TEAM_ID` 和 `MACOS_SIGN_IDENTITY`，后者为 Developer ID Application 签名身份。 |
+| Secrets | `AUTOSZUWEB_UPDATE_PRIVATE_KEY` 为对应 Ed25519 私钥的 PEM 文本。Apple 分发使用 `MACOS_CERTIFICATE_P12`（Base64）、`MACOS_CERTIFICATE_PASSWORD`、`APPLE_ID` 和 `APPLE_APP_SPECIFIC_PASSWORD`。 |
+
+用 OpenSSL 3 的 `openssl genpkey -algorithm Ed25519 -out release.pem` 在受保护的发布环境生成密钥并备份。用 `openssl pkey -in release.pem -pubout -outform DER | tail -c 32 | xxd -p -c 32` 在 Bash 取出公钥。后续正式版本沿用同一公钥，当前协议更换信任根需要手动安装。CI 会检查私钥与客户端公钥是否匹配。Mac 缺少 Developer ID 或公证凭据时不会发布正式版。普通分支可生成本地测试包。
 
 ## 测试
 

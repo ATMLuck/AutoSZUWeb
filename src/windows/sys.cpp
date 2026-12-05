@@ -1,4 +1,6 @@
 #include "sys.h"
+#include "file_path.h"
+#include <cstdlib>
 
 #include "app_ui.h"
 #include "credential_crypto.h"
@@ -19,29 +21,11 @@ namespace fs = std::filesystem;
 
 void SetAutoStart()
 {
-    WCHAR selfPath[MAX_PATH] = {};
-    if (GetModuleFileNameW(nullptr, selfPath, MAX_PATH) == 0)
-    {
-        AppUI::ShowMessage("无法获取程序路径");
+    // An isolated data root is used by integration tests and portable test runs.
+    if (const char* root = std::getenv("AUTOSZUWEB_DATA_ROOT"); root && *root)
         return;
-    }
-
-    WCHAR appdataPath[MAX_PATH] = {};
-    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, appdataPath)))
-    {
-        AppUI::ShowMessage("无法获取 AppData 路径");
-        return;
-    }
-
-    std::wstring destinationDirectory = std::wstring(appdataPath) + L"\\AutoSZUWeb";
-    CreateDirectoryW(destinationDirectory.c_str(), nullptr);
-    std::wstring destinationPath = destinationDirectory + L"\\AutoSZUWeb.exe";
-    if (!CopyFileW(selfPath, destinationPath.c_str(), FALSE) &&
-        std::wstring(selfPath) != destinationPath)
-    {
-        AppUI::ShowMessage("复制程序到 AppData 失败");
-        return;
-    }
+    const auto installed = GetConfigPath().parent_path() / "AutoSZUWeb.exe";
+    const std::wstring destinationPath = L"\"" + installed.wstring() + L"\"";
 
     HKEY key = nullptr;
     const LONG openResult = RegOpenKeyExW(HKEY_CURRENT_USER,

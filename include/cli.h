@@ -11,6 +11,8 @@ namespace Cli
         NormalStartup, // 无参数：后台常驻模式
         OneShotAuth,   // 卡号 密码：手动认证一次后退出
         SetAutoAuth,   // --auto true|false：修改后台自动认证开关
+        CheckUpdate,
+        Version,
         Uninstall,     // --uninstall：从本机完全卸载
         Help,          // --help / -h
         UsageError     // 未知或多余参数

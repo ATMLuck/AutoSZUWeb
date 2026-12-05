@@ -40,6 +40,10 @@ namespace Cli
         {
             if (args[0] == "--uninstall")
                 parsed.action = Action::Uninstall;
+            else if (args[0] == "--version")
+                parsed.action = Action::Version;
+            else if (args[0] == "--check-update")
+                parsed.action = Action::CheckUpdate;
             else if (args[0] == "--help" || args[0] == "-h")
                 parsed.action = Action::Help;
             else
@@ -87,6 +91,8 @@ namespace Cli
             << "                  开启/关闭后台自动认证（写入 setting.json，\n"
             << "                  运行中的实例约 10 秒内生效；手动认证不受影响）\n"
             << "  --uninstall     从本机完全卸载（自启动、配置、日志、密钥与程序本体）\n"
+            << "  --check-update  查询 GitHub 最新正式版本\n"
+            << "  --version       显示当前软件版本\n"
             << "  --help, -h      显示本帮助\n";
     }
 }

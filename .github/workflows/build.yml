@@ -4,6 +4,12 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
+env:
+  AUTOSZUWEB_UPDATE_KEY: ${{ vars.AUTOSZUWEB_UPDATE_KEY }}
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -30,6 +36,12 @@ jobs:
       - name: Test
         shell: msys2 {0}
         run: ctest --test-dir build-ci --output-on-failure
+      - name: Rehearse signed update and rollback in an isolated profile
+        shell: pwsh
+        run: |
+          $bin = (msys2 -c 'cygpath -w /ucrt64/bin').Trim()
+          $env:PATH = "$bin;$env:PATH"
+          ./tests/upgrade_windows.ps1
       - name: Upload Windows executable
         uses: actions/upload-artifact@v4
         with:
@@ -54,6 +66,8 @@ jobs:
       - name: Install dependencies
         run: brew install cmake ninja curl openssl@3 nlohmann-json dylibbundler
       - name: Configure
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: >-
           cmake -S . -B build-ci -G Ninja
           -DCMAKE_BUILD_TYPE=Release
@@ -77,6 +91,9 @@ jobs:
           AUTOSZUWEB_LAUNCH_AGENT_DIR: ${{ runner.temp }}/LaunchAgents
           AUTOSZUWEB_KEYCHAIN_SERVICE: com.autoszuweb.AutoSZUWeb.ci.${{ github.run_id }}.${{ github.run_attempt }}.${{ matrix.arch }}
         run: ctest --test-dir build-ci --output-on-failure
+      - name: Rehearse macOS update and rollback with a disposable Keychain
+        timeout-minutes: 8
+        run: python3 tests/upgrade_macos.py
       - name: Verify and remove test keychain
         if: always()
         env:
@@ -92,16 +109,78 @@ jobs:
           lipo -info build-ci/AutoSZUWeb.app/Contents/MacOS/AutoSZUWeb | grep -qw ${{ matrix.arch }}
           plutil -lint build-ci/AutoSZUWeb.app/Contents/Info.plist
           test "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' build-ci/AutoSZUWeb.app/Contents/Info.plist)" = "true"
-      - name: Build self-contained test DMG
+      - name: Import Developer ID for tagged releases
+        if: github.ref_type == 'tag'
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          set -eu
+          : "${CERTIFICATE:?Missing Developer ID certificate}" "${PASSWORD:?Missing certificate password}"
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          pass="$(openssl rand -hex 32)"
+          security create-keychain -p "$pass" "$keychain"
+          security unlock-keychain -p "$pass" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          pem="$(mktemp)"
+          trap 'rm -f "$pem"' EXIT
+          printf %s "$CERTIFICATE" | base64 -D > "$pem"
+          security import "$pem" -k "$keychain" -f pkcs12 -P "$PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pass" "$keychain" >/dev/null
+      - name: Build self-contained DMG
         env:
           APP_SOURCE: ${{ github.workspace }}/build-ci/AutoSZUWeb.app
           DIST_DIR: ${{ runner.temp }}/macos-dist
-          VERSION: 1.3.0
+          MACOS_SIGN_IDENTITY: ${{ github.ref_type == 'tag' && vars.MACOS_SIGN_IDENTITY || '' }}
+          APPLE_TEAM_ID: ${{ github.ref_type == 'tag' && vars.APPLE_TEAM_ID || '' }}
+          APPLE_ID: ${{ github.ref_type == 'tag' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ github.ref_type == 'tag' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
         run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            : "${MACOS_SIGN_IDENTITY:?}" "${APPLE_TEAM_ID:?}" "${APPLE_ID:?}" "${APPLE_APP_SPECIFIC_PASSWORD:?}"
+            [[ "$MACOS_SIGN_IDENTITY" != "-" ]]
+          fi
           chmod +x package_macos.sh
           ./package_macos.sh
       - name: Upload self-contained macOS test DMG
         uses: actions/upload-artifact@v4
         with:
-          name: AutoSZUWeb-macOS-${{ matrix.arch }}-test-dmg
+          name: AutoSZUWeb-macOS-${{ matrix.arch }}-dmg
           path: ${{ runner.temp }}/macos-dist/*.dmg
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Assemble and sign release
+        env:
+          UPDATE_PRIVATE_KEY: ${{ secrets.AUTOSZUWEB_UPDATE_PRIVATE_KEY }}
+        run: |
+          set -eu
+          umask 077
+          key="$(mktemp)"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "${UPDATE_PRIVATE_KEY:?Missing release signing key}" > "$key"
+          python3 packaging/release.py "$GITHUB_REF_NAME" artifacts "$key"
+      - name: Publish all verified assets together
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag="$GITHUB_REF_NAME"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            [[ "$(gh release view "$tag" --json isDraft --jq .isDraft)" == true ]]
+          else
+            gh release create "$tag" --draft --verify-tag --generate-notes --title "$tag"
+          fi
+          gh release upload "$tag" artifacts/* --clobber
+          diff <(cd artifacts && ls -1 | sort) <(gh release view "$tag" --json assets --jq '.assets[].name' | sort)
+          gh release edit "$tag" --draft=false --latest

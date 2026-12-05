@@ -8,6 +8,7 @@
 #include "single_instance.h"
 #include "sys.h"
 #include "uninstall.h"
+#include "update_manifest.h"
 #include "user_data.h"
 
 #include <nlohmann/json.hpp>
@@ -367,6 +368,18 @@ namespace
         Check(checks == 3 && sleeps == 2, "monitor loop stop and sleep behavior");
     }
 
+    void TestUpdateVersions()
+    {
+        Check(Update::ParseVersion("v1.4") == Update::ParseVersion("1.4.0"), "legacy release tag");
+        Check(Update::ParseVersion("V1.10") > Update::ParseVersion("v1.9.99"), "numeric version order");
+        for (const auto& invalid : {"1", "1..0", "v1.2.3-beta", "01.2", "1.2.3.4", "1.2/"}) {
+            bool rejected = false;
+            try { Update::ParseVersion(invalid); }
+            catch (const std::exception&) { rejected = true; }
+            Check(rejected, std::string("reject unstable or invalid tag ") + invalid);
+        }
+    }
+
     void TestLoopbackProbe()
     {
 #ifdef _WIN32
@@ -455,6 +468,7 @@ int main(int argc, char* argv[])
         TestLaunchAgentPlist();
         TestSingleInstanceGuard(root);
         TestRuntimeStateMachine();
+        TestUpdateVersions();
         TestLoopbackProbe();
     }
     catch (const std::exception& error)

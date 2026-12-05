@@ -185,38 +185,15 @@ macOS 另有 `logs/launchd.out.log` 与 `logs/launchd.err.log`（LaunchAgent 的
 
 ## 5. 更新
 
-更新**不会丢失任何数据**：配置（`setting.json`）、日志与凭据密钥全部保留，无需重新配置。前提是先退出运行中的常驻实例——否则单实例保护会让新实例静默退出，看起来像“更新没生效”。
+### 5.1 从旧版本迁移到 v1.5.0
 
-### 5.1 Windows 更新步骤
+v1.4 及之前的客户端需要手动升级一次。先退出旧常驻实例，保留数据目录及钥匙串，不要执行 `--uninstall`。Windows 用新版 EXE 替换原来下载的旧文件并启动一次，程序会迁移到 `%APPDATA%\AutoSZUWeb\AutoSZUWeb.exe`。还保存着其他 v1.4 副本时，应移除这些副本，避免误运行旧版后覆盖正式安装。macOS 用对应架构的正式 DMG，在原路径替换整个 .app 并启动。从可写的本地应用目录运行。
 
-1. 退出常驻实例：任务管理器中结束 `AutoSZUWeb.exe`，或执行：
+### 5.2 v1.5.0 起的自动更新
 
-   ```powershell
-   taskkill /IM AutoSZUWeb.exe /F
-   ```
+带发布公钥的正式客户端在认证或连通性探测成功后，在后台查询 GitHub 最新稳定版。正常检查间隔为 24 小时再加 0–59 分钟随机延迟。连接失败从 15 分钟起退避，最长 6 小时。关闭 `--auto` 会暂停后续自动检查。手动执行 `--check-update` 可以独立查看本机和线上版本，`--version` 仅显示本机版本。
 
-2. 用新版 `AutoSZUWeb.exe` 覆盖固定目录中的旧版（如 `D:\Tools\AutoSZUWeb\AutoSZUWeb.exe`）；
-3. 双击运行一次：程序启动时自动把新版复制到 `%APPDATA%\AutoSZUWeb\AutoSZUWeb.exe` 并刷新注册表自启动，随即认证并进入常驻。
-
-也可以把新版放到任意位置运行一次，效果相同（自启动副本同样会刷新），但建议保持固定的原始位置，便于日后更新与 `--uninstall`。
-
-### 5.2 macOS 更新步骤
-
-1. 退出常驻实例：
-
-   ```bash
-   launchctl bootout "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.autoszuweb.AutoSZUWeb.plist"
-   ```
-
-   或在活动监视器中退出 AutoSZUWeb 进程；
-2. 将新版 `AutoSZUWeb.app` 拖入「应用程序」替换旧版（POSIX 允许替换正在运行的程序，但旧实例会继续运行旧代码直到退出，因此建议先退出再替换）；
-3. 右键打开一次新版程序：启动时会按新路径自动重写 LaunchAgent 配置并进入常驻。当前登录会话的自启动在下次登录时自动恢复，也可手动立即挂载：
-
-   ```bash
-   launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.autoszuweb.AutoSZUWeb.plist"
-   ```
-
-4. 若新版签名发生变化，Gatekeeper 可能要求重新放行（右键 → 打开）。
+客户端验证发布签名、平台、版本、大小及 SHA-256，准备完毕才退出旧进程。新版取得单实例锁、读取并解密原配置后确认启动。失败会恢复并重启旧版，同一失败版本不再自动重试。更新不修改配置和凭据。更新日志位于数据目录下的 `logs/update.log`。本地源码构建如未配置发布公钥，仅支持查询版本及手动升级。
 
 ### 5.3 从源码更新
 

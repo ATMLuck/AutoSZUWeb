@@ -1,7 +1,7 @@
 # AutoSZUWeb 架构与 API 说明
 
 > 本文档面向开发者与维护者，覆盖项目的**完整功能清单、总体架构、构建体系、核心流程、认证协议、安全设计与全部公共模块的 API 参考**。
-> 安装、日常使用、更新与卸载等操作指引见 [使用指南.md](使用指南.md)。
+> 安装、日常使用、更新与卸载等操作指引见 [使用指南](user_manual.md)。
 
 ## 目录
 
@@ -51,6 +51,9 @@ AutoSZUWeb 是深圳大学校园网后台自动认证工具：配置一次校园
 | 13 | 平台差异化 UI | Windows `MessageBoxW` 弹窗（含首次认证结果）；macOS 自绘 `NSPanel` 模态面板（LSUIElement 后台应用，弹窗时临时切换激活策略）；Linux 桩输出 stdout |
 | 14 | 旧配置自动迁移 | Windows 上若发现早期版本的 `%APPDATA%\autoWEB.json`，自动复制为 `setting.json` 并删除旧文件 |
 | 15 | CI 自动构建 | GitHub Actions：Windows（UCRT64）+ macOS arm64（macos-15）+ macOS x86_64（macos-15-intel）三矩阵，含测试、app bundle 校验与自包含 DMG 打包 |
+| 16 | 签名自动更新 | 常驻进程通过独立任务查询 GitHub 最新正式 Release，验证 Ed25519 清单和资产 SHA-256。平台更新进程在同卷替换程序，等待新版确认配置可解密，失败回滚并记录失败版本。 |
+
+v1.5.0 的版本比较和签名验证位于 `src/update_manifest.cpp`，网络调度和事务交接分别位于 `src/update_client.cpp` 与 `src/update_install.cpp`。状态存放在数据目录的 `updates/`，维护锁协调常驻启动、替换和卸载。Windows 通过独立 helper.exe 替换目标，macOS 交换完整的已签名 bundle。维护中的附加登录恢复项使旧版可以在下次登录时处理未完成事务。正式版的构建公钥、签名凭据和工作流见 [发布说明](../README.md#正式发布)。
 
 ## 3. 总体架构
 
@@ -401,7 +404,7 @@ void WriteAuthLog(const std::string& method, bool success,
 
 | 钩子 | Windows | macOS | Linux（桩） |
 |---|---|---|---|
-| `SetAutoStart` | 复制自身到 `%APPDATA%\AutoSZUWeb\AutoSZUWeb.exe`，写 HKCU `Run` 值 `AutoSZUWeb` 指向副本 | 重写 `~/Library/LaunchAgents/com.autoszuweb.AutoSZUWeb.plist`（RunAtLoad，stdout/stderr 重定向到 logs/），权限 600 | 空实现 |
+| `SetAutoStart` | 将 HKCU `Run` 值指向正式安装路径。首次安装和版本比较由 `Update::Platform::RouteStartup` 处理 | 重写 `~/Library/LaunchAgents/com.autoszuweb.AutoSZUWeb.plist`（RunAtLoad，stdout/stderr 重定向到 logs/），权限 600 | 空实现 |
 | `RemoveAutoStart` | `RegDeleteValueW`（`ERROR_FILE_NOT_FOUND` 视为成功） | 删除 plist（尊重 `AUTOSZUWEB_LAUNCH_AGENT_DIR` 覆盖） | 空实现 |
 | `RemoveCredentialKey` | 无独立密钥，恒成功 | `SecItemDelete` 钥匙串条目（`errSecItemNotFound` 视为成功） | 恒成功 |
 | `RemovePlatformResidue` | 删遗留 `%APPDATA%\autoWEB.json`；对运行中 exe 安排延迟删除（`cmd /c ping -n 3 … & del`，`CREATE_NO_WINDOW`；失败回退 `MoveFileExW(MOVEFILE_DELAY_UNTIL_REBOOT)`）并从 leftovers 移除；处理 AppData 自启动副本 | `getppid() != 1` 时 `launchctl bootout gui/<uid>/<label>`（终止 launchd 实例，自身是 launchd 子进程则跳过避免自杀）→ 删钥匙串 → 删 `.app` 包（路径含 `.app/Contents/MacOS/` 时定位包根） | 空实现 |

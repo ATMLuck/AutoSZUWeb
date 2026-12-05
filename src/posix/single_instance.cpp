@@ -28,7 +28,7 @@ Runtime::SingleInstanceGuard::SingleInstanceGuard(const fs::path& lockPath)
     if (error)
         return;
 
-    impl_->descriptor = open(lockPath.c_str(), O_RDWR | O_CREAT, 0600);
+    impl_->descriptor = open(lockPath.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     if (impl_->descriptor < 0)
         return;
 

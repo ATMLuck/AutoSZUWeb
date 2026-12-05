@@ -6,7 +6,7 @@ BUILD_DIR="${BUILD_DIR:-${ROOT}/build/macos}"
 DIST_DIR="${DIST_DIR:-${ROOT}/dist/macos}"
 APP_SOURCE="${APP_SOURCE:-${BUILD_DIR}/AutoSZUWeb.app}"
 APP_NAME="AutoSZUWeb"
-VERSION="${VERSION:-1.3.0}"
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${APP_SOURCE}/Contents/Info.plist")"
 ARCH_NAME="${ARCH_NAME:-$(uname -m)}"
 PACKAGE_NAME="${APP_NAME}-${VERSION}-macOS-${ARCH_NAME}"
 WORK_DIR="${DIST_DIR}/work"
@@ -128,6 +128,20 @@ else
 fi
 
 codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
+
+# Staple the app itself as well as the distribution image. The updater copies
+# the bundle off a read-only image and must be able to assess it offline.
+if [[ -n "${APPLE_ID:-}" ]]; then
+  : "${APPLE_TEAM_ID:?}" "${APPLE_APP_SPECIFIC_PASSWORD:?}"
+  [[ "${SIGN_IDENTITY}" != "-" ]]
+  codesign --verify --strict -R "anchor apple generic and identifier \"com.autoszuweb.AutoSZUWeb\" and certificate leaf[subject.OU] = \"${APPLE_TEAM_ID}\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" "${APP_PATH}"
+  ditto -c -k --keepParent "${APP_PATH}" "${WORK_DIR}/notarize.zip"
+  xcrun notarytool submit "${WORK_DIR}/notarize.zip" --apple-id "${APPLE_ID}" \
+    --password "${APPLE_APP_SPECIFIC_PASSWORD}" --team-id "${APPLE_TEAM_ID}" --wait
+  xcrun stapler staple "${APP_PATH}"
+  xcrun stapler validate "${APP_PATH}"
+  spctl --assess --type execute "${APP_PATH}"
+fi
 
 mkdir -p "${DMG_ROOT}"
 ditto "${APP_PATH}" "${DMG_ROOT}/${APP_NAME}.app"

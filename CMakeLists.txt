@@ -1,5 +1,23 @@
 cmake_minimum_required(VERSION 3.20)
-project(AutoSZUWeb VERSION 1.3.0 LANGUAGES CXX)
+project(AutoSZUWeb VERSION 1.5.0 LANGUAGES CXX)
+
+set(AUTOSZUWEB_UPDATE_KEY "$ENV{AUTOSZUWEB_UPDATE_KEY}" CACHE STRING "Ed25519 release public key, 64 hexadecimal characters")
+set(AUTOSZUWEB_TEAM_ID "$ENV{APPLE_TEAM_ID}" CACHE STRING "Developer ID team for macOS updates")
+if(AUTOSZUWEB_UPDATE_KEY)
+    string(LENGTH "${AUTOSZUWEB_UPDATE_KEY}" key_length)
+    if(NOT key_length EQUAL 64 OR NOT AUTOSZUWEB_UPDATE_KEY MATCHES "^[0-9a-fA-F]+$")
+        message(FATAL_ERROR "Invalid Ed25519 release public key")
+    endif()
+endif()
+if(AUTOSZUWEB_TEAM_ID AND NOT AUTOSZUWEB_TEAM_ID MATCHES "^[A-Z0-9]+$")
+    message(FATAL_ERROR "Invalid Developer ID team")
+endif()
+if(DEFINED ENV{GITHUB_REF_TYPE} AND "$ENV{GITHUB_REF_TYPE}" STREQUAL "tag")
+    if(NOT "$ENV{GITHUB_REF_NAME}" STREQUAL "v${PROJECT_VERSION}" OR NOT AUTOSZUWEB_UPDATE_KEY OR (APPLE AND NOT AUTOSZUWEB_TEAM_ID))
+        message(FATAL_ERROR "Release tag, version and update signing configuration must match")
+    endif()
+endif()
+configure_file(include/build_version.h.in generated/build_version.h @ONLY)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -15,6 +33,7 @@ set(AUTOSZUWEB_CORE_SOURCES
     src/runtime.cpp
     src/sys.cpp
     src/uninstall.cpp
+    src/update_manifest.cpp
     src/user_data.cpp
 )
 
@@ -22,14 +41,20 @@ set(AUTOSZUWEB_APP_SOURCES
     src/AutoSZUWeb.cpp
     src/web.cpp
     src/srun.cpp
+    src/update_client.cpp
+    src/update_http.cpp
+    src/update_install.cpp
 )
 
 if(APPLE)
     enable_language(OBJCXX)
+    set(CMAKE_OBJCXX_STANDARD 17)
+    set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 endif()
 
 add_library(AutoSZUWebCore STATIC ${AUTOSZUWEB_CORE_SOURCES})
 target_include_directories(AutoSZUWebCore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_include_directories(AutoSZUWebCore PUBLIC ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_include_directories(AutoSZUWebCore PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/internal)
 target_compile_features(AutoSZUWebCore PUBLIC cxx_std_17)
 # Core 使用 nlohmann/json（config.cpp）。MSYS2 环境没有 CMake 配置包，
@@ -80,7 +105,8 @@ endif()
 
 if(WIN32 OR APPLE)
     if(WIN32 AND MINGW)
-        set(ICO_RC  "${CMAKE_CURRENT_SOURCE_DIR}/res/ico.rc")
+        configure_file(res/ico.rc.in generated/ico.rc @ONLY)
+        set(ICO_RC  "${CMAKE_CURRENT_BINARY_DIR}/generated/ico.rc")
         set(ICO_ICO "${CMAKE_CURRENT_SOURCE_DIR}/ico/ynz[256x256].ico")
         set(ICO_OBJ "${CMAKE_CURRENT_BINARY_DIR}/ico.o")
         add_custom_command(
@@ -104,6 +130,8 @@ if(WIN32 OR APPLE)
     target_link_libraries(AutoSZUWeb PRIVATE AutoSZUWebCore)
 
     if(WIN32)
+        target_sources(AutoSZUWeb PRIVATE src/windows/update.cpp)
+        target_link_libraries(AutoSZUWeb PRIVATE version)
         target_compile_definitions(AutoSZUWeb PRIVATE CURL_STATICLIB)
         target_link_directories(AutoSZUWeb PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lib)
         if(MINGW)
@@ -116,6 +144,7 @@ if(WIN32 OR APPLE)
             ws2_32 crypt32 bcrypt wldap32 iphlpapi secur32 shell32
         )
     elseif(APPLE)
+        target_sources(AutoSZUWeb PRIVATE src/macos/update.mm src/macos/update_signature.cpp)
         find_package(CURL REQUIRED)
         find_package(OpenSSL REQUIRED)
         find_package(nlohmann_json CONFIG REQUIRED)

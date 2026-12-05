@@ -3,6 +3,8 @@
 #include "config.h"
 #include "file_path.h"
 #include "runtime.h"
+#include "build_version.h"
+#include "update.h"
 #include "single_instance.h"
 #include "sys.h"
 #include "uninstall.h"
@@ -12,9 +14,12 @@
 #include <nlohmann/json.hpp>
 
 #include <chrono>
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
+#include <random>
 #include <iostream>
 #include <string>
 #include <system_error>
@@ -25,10 +30,12 @@ namespace fs = std::filesystem;
 namespace
 {
     bool FirstBoot = true;
+    bool updateTrial = false;
 
     [[noreturn]] void ExitWithMessage(const std::string& message)
     {
-        AppUI::ShowMessage(message, "提示");
+        if (updateTrial) Update::Log(message);
+        else AppUI::ShowMessage(message, "提示");
         std::exit(1);
     }
 
@@ -104,6 +111,12 @@ namespace
                 "卸载确认", true) == AppUI::Button::Cancel)
             return 0;
 
+        Runtime::SingleInstanceGuard maintenance(Update::MaintenanceLock());
+        if (!maintenance.IsPrimary() || fs::exists(Update::Directory()/"pending"))
+        {
+            AppUI::ShowMessage("正在维护或更新尚待恢复，请稍后重试。");
+            return 1;
+        }
         std::string error;
         const bool ok = Uninstall::RemoveAll(error);
         const std::string report =
@@ -146,6 +159,11 @@ namespace
 
         // 每次启动都修复/刷新自启动配置，允许用户移动 .app 后自动更新路径。
         SetAutoStart();
+        if (updateTrial)
+        {
+            Update::ConfirmStartup();
+            FirstBoot = false;
+        }
 
         // AutoAuth 字段控制是否后台自动认证（默认开启）。关闭时启动不认证，
         // 常驻循环保持静默；每个周期重新读取字段，运行中修改即可生效。
@@ -153,20 +171,49 @@ namespace
         const bool online = autoAuthEnabled && Login(account, password);
         FirstBoot = false;
 
+        using Clock = std::chrono::steady_clock;
+        auto nextCheck = Clock::now();
+        auto retry = std::chrono::minutes(15);
+        std::future<Update::Attempt> update;
+        auto scheduleIfOnline = [&](bool connected) {
+            if (connected && *Build::UpdateKey && !update.valid() && Clock::now() >= nextCheck)
+                update = std::async(std::launch::async, Update::DownloadAndHandoff);
+            return connected;
+        };
+        scheduleIfOnline(online);
         Runtime::MonitorCallbacks callbacks;
         callbacks.login = [&] {
             return Config::ReadAutoAuthEnabled(loginPath) &&
-                Login(account, password);
+                scheduleIfOnline(Login(account, password));
         };
         callbacks.networkCheck = [&] {
             // 关闭时视为在线以保持静默；重新开启后恢复真实探测，
             // 若此时实际离线则转入离线态并在下一周期自动认证。
-            return !Config::ReadAutoAuthEnabled(loginPath) || NetworkCheck();
+            return !Config::ReadAutoAuthEnabled(loginPath) || scheduleIfOnline(NetworkCheck());
         };
         callbacks.sleep = [](std::chrono::milliseconds duration) {
             std::this_thread::sleep_for(duration);
         };
-        callbacks.shouldStop = [] { return false; };
+        bool restart = false;
+        callbacks.shouldStop = [&] {
+            if (restart) return true;
+            if (!update.valid() || update.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+                return false;
+            const auto outcome = update.get();
+            if (outcome == Update::Attempt::Restart) {
+                restart = true;
+                return true;
+            }
+            if (outcome == Update::Attempt::Retry) {
+                nextCheck = Clock::now() + retry;
+                retry = std::min(retry * 2, std::chrono::minutes(360));
+            } else {
+                retry = std::chrono::minutes(15);
+                nextCheck = Clock::now() + std::chrono::hours(24) +
+                    std::chrono::minutes(std::random_device{}() % 60);
+            }
+            return false;
+        };
         Runtime::RunMonitorLoop(
             online ? Runtime::ConnectionState::Online
                    : Runtime::ConnectionState::Offline,
@@ -251,9 +298,21 @@ bool IsFirstBoot()
     return FirstBoot;
 }
 
-int main(int argc, char* argv[])
+int main(int argc, char* argv[]) try
 {
-    const Cli::Parsed parsed = Cli::Parse(GetUtf8Arguments(argc, argv));
+    const auto args = GetUtf8Arguments(argc, argv);
+    if (args.size() == 1 && args.front() == "--apply-update") return Update::Apply(false);
+    if (args.size() == 1 && args.front() == "--recover-update") return Update::Apply(true);
+    updateTrial = args.size() == 1 && args.front() == "--update-trial";
+    if (updateTrial && !Update::TrialIsExpected()) return 1;
+    const Cli::Parsed parsed = updateTrial ? Cli::Parsed{} : Cli::Parse(args);
+    if (parsed.action == Cli::Action::Version || parsed.action == Cli::Action::CheckUpdate)
+    {
+        auto message = parsed.action == Cli::Action::Version ? std::string(Build::Version) : Update::Check();
+        if (PrepareCliConsole()) std::cout << message << '\n';
+        else AppUI::ShowMessage(message);
+        return 0;
+    }
 
     if (parsed.action == Cli::Action::Help)
     {
@@ -282,14 +341,29 @@ int main(int argc, char* argv[])
         ExitWithMessage("无法确定配置文件路径。");
 
 
+    std::unique_ptr<Runtime::SingleInstanceGuard> maintenance;
+    if (!updateTrial)
+    {
+        maintenance = Update::WaitForMaintenance();
+        if (!maintenance) return 0;
+        if (Update::RecoverAtStartup() || Update::Platform::RouteStartup()) return 0;
+    }
     Runtime::SingleInstanceGuard instanceGuard(
         configPath.parent_path() / "AutoSZUWeb.instance.lock");
+    maintenance.reset();
     if (!instanceGuard.IsPrimary())
         return 0;
 
     if (fs::exists(configPath) && fs::is_regular_file(configPath))
         RunMainLoop();
-    else
+    else if (!updateTrial)
         ConfigureNewUser();
+    else return 1;
     return 0;
+}
+catch (const std::exception& error)
+{
+    if (PrepareCliConsole()) std::cerr << error.what() << '\n';
+    else if (!updateTrial) AppUI::ShowMessage(error.what());
+    return 1;
 }
