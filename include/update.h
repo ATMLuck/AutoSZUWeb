@@ -12,8 +12,11 @@ fs::path MaintenanceLock();
 std::unique_ptr<Runtime::SingleInstanceGuard> WaitForMaintenance();
 void Log(const std::string& message);
 std::string Check();
-enum class Attempt { Current, Retry, Restart };
-Attempt DownloadAndHandoff();
+bool CheckAtStartup();
+#ifdef __APPLE__
+void ShowUpdateNotice(const std::string& tag);
+#endif
+#ifdef _WIN32
 bool RecoverAtStartup();
 int Apply(bool recover);
 void ConfirmStartup();
@@ -35,4 +38,5 @@ void Install(const fs::path& staged, const fs::path& backup);
 void Restore(const fs::path& backup);
 std::string InstalledVersion();
 }
+#endif
 }

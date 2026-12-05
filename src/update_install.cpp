@@ -1,6 +1,5 @@
 #include "update.h"
 #include "build_version.h"
-#include "config.h"
 #include "file_path.h"
 #include "single_instance.h"
 #include "update_manifest.h"
@@ -12,10 +11,6 @@
 #include <thread>
 #ifdef _WIN32
 #include <windows.h>
-#else
-#include <cerrno>
-#include <fcntl.h>
-#include <unistd.h>
 #endif
 
 namespace Update {
@@ -45,6 +40,7 @@ void Log(const std::string& message)
     std::ofstream(dir/"update.log", std::ios::app) << std::time(nullptr) << " " << message << '\n';
 }
 
+#ifdef _WIN32
 std::string ReadSmall(const fs::path& path, size_t limit)
 {
     const auto n = fs::file_size(path);
@@ -63,19 +59,8 @@ void WriteAtomic(const fs::path& path, const std::string& bytes)
     out.write(bytes.data(), bytes.size());
     out.close();
     if (!out) throw std::runtime_error("无法写入更新状态");
-#ifdef _WIN32
     if (!MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
         throw std::system_error(GetLastError(), std::system_category(), "更新状态写入失败");
-#else
-    const int fd = open(temp.c_str(), O_RDWR | O_CLOEXEC);
-    if (fd < 0) throw std::system_error(errno,std::generic_category(),"打开更新记录失败");
-    const int syncError = fsync(fd) == 0 ? 0 : errno;
-    close(fd);
-    if (syncError) throw std::system_error(syncError,std::generic_category(),"同步更新记录失败");
-    fs::rename(temp, path);
-    const int parent = open(path.parent_path().c_str(), O_RDONLY | O_CLOEXEC);
-    if (parent >= 0) { fsync(parent); close(parent); }
-#endif
 }
 
 static Asset Requested()
@@ -163,7 +148,7 @@ int Apply(bool recovering)
             } else {
                 old = Platform::InstalledVersion();
                 if (fs::exists(dir/"pending") || ParseVersion(asset.version) <= ParseVersion(old) ||
-                    !Config::ReadAutoAuthEnabled(GetConfigPath()))
+                    !fs::is_regular_file(dir.parent_path()/"setting.json"))
                     throw std::runtime_error("更新已取消或版本已安装");
                 if (fs::file_size(dir/"payload.part") != asset.size || Digest(dir/"payload.part") != asset.sha256)
                     throw std::runtime_error("暂存文件完整性验证失败");
@@ -176,7 +161,6 @@ int Apply(bool recovering)
                 Platform::Stage(dir/"payload.part",staged,asset.version);
                 fs::remove(dir/"healthy");
                 Platform::ArmRecovery(staged);
-                if (!Config::ReadAutoAuthEnabled(GetConfigPath())) throw std::runtime_error("自动更新已暂停");
                 WriteAtomic(dir/"ready","v"+asset.version);
                 WaitForResident();
                 restart = true;
@@ -224,4 +208,5 @@ int Apply(bool recovering)
     if (restart) Platform::StartResident();
     return 0;
 }
+#endif
 }

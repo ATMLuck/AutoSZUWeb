@@ -5,6 +5,7 @@
 #include "runtime.h"
 #include "build_version.h"
 #include "update.h"
+#include "update_manifest.h"
 #include "single_instance.h"
 #include "sys.h"
 #include "uninstall.h"
@@ -14,12 +15,10 @@
 #include <nlohmann/json.hpp>
 
 #include <chrono>
-#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <future>
-#include <random>
 #include <iostream>
 #include <string>
 #include <system_error>
@@ -112,7 +111,11 @@ namespace
             return 0;
 
         Runtime::SingleInstanceGuard maintenance(Update::MaintenanceLock());
-        if (!maintenance.IsPrimary() || fs::exists(Update::Directory()/"pending"))
+        if (!maintenance.IsPrimary()
+#ifdef _WIN32
+            || fs::exists(Update::Directory()/"pending")
+#endif
+        )
         {
             AppUI::ShowMessage("正在维护或更新尚待恢复，请稍后重试。");
             return 1;
@@ -159,11 +162,13 @@ namespace
 
         // 每次启动都修复/刷新自启动配置，允许用户移动 .app 后自动更新路径。
         SetAutoStart();
+#ifdef _WIN32
         if (updateTrial)
         {
             Update::ConfirmStartup();
             FirstBoot = false;
         }
+#endif
 
         // AutoAuth 字段控制是否后台自动认证（默认开启）。关闭时启动不认证，
         // 常驻循环保持静默；每个周期重新读取字段，运行中修改即可生效。
@@ -171,25 +176,18 @@ namespace
         const bool online = autoAuthEnabled && Login(account, password);
         FirstBoot = false;
 
-        using Clock = std::chrono::steady_clock;
-        auto nextCheck = Clock::now();
-        auto retry = std::chrono::minutes(15);
-        std::future<Update::Attempt> update;
-        auto scheduleIfOnline = [&](bool connected) {
-            if (connected && *Build::UpdateKey && !update.valid() && Clock::now() >= nextCheck)
-                update = std::async(std::launch::async, Update::DownloadAndHandoff);
-            return connected;
-        };
-        scheduleIfOnline(online);
+        std::future<bool> update;
+        if (!updateTrial)
+            update = std::async(std::launch::async, Update::CheckAtStartup);
         Runtime::MonitorCallbacks callbacks;
         callbacks.login = [&] {
             return Config::ReadAutoAuthEnabled(loginPath) &&
-                scheduleIfOnline(Login(account, password));
+                Login(account, password);
         };
         callbacks.networkCheck = [&] {
             // 关闭时视为在线以保持静默；重新开启后恢复真实探测，
             // 若此时实际离线则转入离线态并在下一周期自动认证。
-            return !Config::ReadAutoAuthEnabled(loginPath) || scheduleIfOnline(NetworkCheck());
+            return !Config::ReadAutoAuthEnabled(loginPath) || NetworkCheck();
         };
         callbacks.sleep = [](std::chrono::milliseconds duration) {
             std::this_thread::sleep_for(duration);
@@ -199,20 +197,8 @@ namespace
             if (restart) return true;
             if (!update.valid() || update.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
                 return false;
-            const auto outcome = update.get();
-            if (outcome == Update::Attempt::Restart) {
-                restart = true;
-                return true;
-            }
-            if (outcome == Update::Attempt::Retry) {
-                nextCheck = Clock::now() + retry;
-                retry = std::min(retry * 2, std::chrono::minutes(360));
-            } else {
-                retry = std::chrono::minutes(15);
-                nextCheck = Clock::now() + std::chrono::hours(24) +
-                    std::chrono::minutes(std::random_device{}() % 60);
-            }
-            return false;
+            restart = update.get();
+            return restart;
         };
         Runtime::RunMonitorLoop(
             online ? Runtime::ConnectionState::Online
@@ -301,10 +287,20 @@ bool IsFirstBoot()
 int main(int argc, char* argv[]) try
 {
     const auto args = GetUtf8Arguments(argc, argv);
+#ifdef _WIN32
     if (args.size() == 1 && args.front() == "--apply-update") return Update::Apply(false);
     if (args.size() == 1 && args.front() == "--recover-update") return Update::Apply(true);
     updateTrial = args.size() == 1 && args.front() == "--update-trial";
     if (updateTrial && !Update::TrialIsExpected()) return 1;
+#elif defined(__APPLE__)
+    if (args.size() == 2 && args.front() == "--show-update")
+    {
+        if (Update::ParseVersion(args[1]) > Update::ParseVersion(Build::Version))
+            AppUI::ShowMessage("发现新版本 " + args[1] + "（当前 v" + Build::Version +
+                "）。\n请前往 GitHub Releases 查看并手动更新。", "AutoSZUWeb 更新");
+        return 0;
+    }
+#endif
     const Cli::Parsed parsed = updateTrial ? Cli::Parsed{} : Cli::Parse(args);
     if (parsed.action == Cli::Action::Version || parsed.action == Cli::Action::CheckUpdate)
     {
@@ -346,7 +342,9 @@ int main(int argc, char* argv[]) try
     {
         maintenance = Update::WaitForMaintenance();
         if (!maintenance) return 0;
+#ifdef _WIN32
         if (Update::RecoverAtStartup() || Update::Platform::RouteStartup()) return 0;
+#endif
     }
     Runtime::SingleInstanceGuard instanceGuard(
         configPath.parent_path() / "AutoSZUWeb.instance.lock");

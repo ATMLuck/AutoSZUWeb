@@ -2,5 +2,4 @@
 namespace Build {
 inline constexpr char Version[] = "@PROJECT_VERSION@";
 inline constexpr char UpdateKey[] = "@AUTOSZUWEB_UPDATE_KEY@";
-inline constexpr char TeamId[] = "@AUTOSZUWEB_TEAM_ID@";
 }

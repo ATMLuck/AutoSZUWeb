@@ -22,7 +22,7 @@ AutoSZUWeb 是深圳大学校园网后台自动认证工具。配置账号后，
 ## 功能
 
 - 后台常驻、断网自动重连；
-- v1.5.0 起，正式构建可后台验证 GitHub Release 签名并自动升级，启动失败自动回滚；`--version` 查询本机版本，`--check-update` 检查线上版本；
+- v1.5.0 起，常驻程序每次启动时查询一次 GitHub 最新正式版。Windows 正式构建验签后自动升级，启动失败自动回滚。macOS 有新版本时弹窗提醒手动升级。
 - 教学/办公区 SRun + 宿舍区 ePortal 双认证；
 - 命令行手动认证：`AutoSZUWeb 卡号 密码` 认证一次后退出；
 - 后台自动认证开关：`--auto true|false` 写入 `setting.json` 的 `AutoAuth` 字段，运行中的实例约 10 秒内生效；
@@ -158,18 +158,18 @@ AutoSZUWeb.app/Contents/MacOS/AutoSZUWeb --uninstall
 
 ### 正式发布
 
-CMake 的项目版本生成 Windows 文件版本、运行时版本及 macOS bundle 版本。DMG 从实际 bundle 读取版本。维护者准备正式版本时，先提交对应源码，再推送匹配的 `vX.Y.Z` 标签。标签工作流会构建并测试 Windows x64、macOS arm64 与 x86_64，公证 macOS 包，在同一草稿 Release 中上传三个安装包、签名清单和签名，核对资产后再公开。
+CMake 的项目版本生成 Windows 文件版本、运行时版本及 macOS bundle 版本。DMG 从实际 bundle 读取版本。维护者准备正式版本时，先提交对应源码，再推送匹配的 `vX.Y.Z` 标签。标签工作流构建并测试 Windows x64、macOS arm64 与 x86_64。草稿会上传 Windows 安装包、签名清单和签名，Apple 分发凭据齐全时还会公证并上传两个 macOS 安装包。核对资产后公开 Release。
 
 | GitHub Actions 配置 | 内容 |
 |---|---|
 | Variables | `AUTOSZUWEB_UPDATE_KEY` 为 Ed25519 原始公钥的 64 位十六进制字符串。另设 `APPLE_TEAM_ID` 和 `MACOS_SIGN_IDENTITY`，后者为 Developer ID Application 签名身份。 |
 | Secrets | `AUTOSZUWEB_UPDATE_PRIVATE_KEY` 为对应 Ed25519 私钥的 PEM 文本。Apple 分发使用 `MACOS_CERTIFICATE_P12`（Base64）、`MACOS_CERTIFICATE_PASSWORD`、`APPLE_ID` 和 `APPLE_APP_SPECIFIC_PASSWORD`。 |
 
-用 OpenSSL 3 的 `openssl genpkey -algorithm Ed25519 -out release.pem` 在受保护的发布环境生成密钥并备份。用 `openssl pkey -in release.pem -pubout -outform DER | tail -c 32 | xxd -p -c 32` 在 Bash 取出公钥。后续正式版本沿用同一公钥，当前协议更换信任根需要手动安装。CI 会检查私钥与客户端公钥是否匹配。Mac 缺少 Developer ID 或公证凭据时不会发布正式版。普通分支可生成本地测试包。
+用 OpenSSL 3 的 `openssl genpkey -algorithm Ed25519 -out release.pem` 在受保护的发布环境生成密钥并备份。用 `openssl pkey -in release.pem -pubout -outform DER | tail -c 32 | xxd -p -c 32` 在 Bash 取出公钥。后续正式版本沿用同一公钥，当前协议更换信任根需要手动安装。CI 会检查私钥与客户端公钥是否匹配。缺少 Developer ID 或公证凭据时，macOS ad-hoc 测试包只保留为 Actions 构建产物，Windows 可独立发布正式版。
 
 ## 测试
 
-验证分支上的 GitHub Actions 使用隔离配置和临时签名密钥，在 Windows、macOS arm64 和 macOS x86_64 上演练自动升级与回滚。macOS 演练使用临时钥匙串及 ad-hoc 测试包，正式签名和公证由标签发布流程验证。
+验证分支上的 GitHub Actions 使用隔离配置和临时签名密钥，在 Windows 上演练签名自动升级与回滚，在 macOS arm64 和 x86_64 上验证启动检查和手动升级提醒。macOS 验证使用临时钥匙串和 ad-hoc 测试包。
 
 ```powershell
 cmake -S . -B build/test -G "MinGW Makefiles" -DAUTOSZUWEB_BUILD_TESTS=ON

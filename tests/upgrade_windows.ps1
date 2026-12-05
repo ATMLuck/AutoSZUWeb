@@ -153,7 +153,9 @@ try {
     $metadata = @{ tag_name="v$next"; draft=$false; prerelease=$false; assets=$assets }
     [IO.File]::WriteAllText((Join-Path $feed release.json), ($metadata | ConvertTo-Json -Depth 5))
     foreach ($file in @('request','manifest','signature','payload.part')) { Remove-Item -LiteralPath (Join-Path $updates $file) }
-    Write-Config $true
+    $requestLog = Join-Path $work requests.log
+    $env:AUTOSZUWEB_FIXTURE_REQUEST_LOG = $requestLog
+    Write-Config $false
     $expectedSetting = [IO.File]::ReadAllText((Join-Path $app setting.json))
     $resident = Start-Process $installed -PassThru -WindowStyle Hidden
     Wait-Until { $resident.HasExited -and (Get-Item $installed).VersionInfo.FileVersion -eq $next -and
@@ -161,6 +163,8 @@ try {
     if ([IO.File]::ReadAllText((Join-Path $app setting.json)) -ne $expectedSetting) { throw "Auto update changed credentials or settings" }
     if ((Get-FileHash $installed).Hash -ne (Get-FileHash $candidate).Hash -or
         (Test-Path (Join-Path $updates pending))) { throw "Successful trial did not commit" }
+    $latestRequests = @(Get-Content $requestLog | Where-Object { $_ -like '*/releases/latest' })
+    if ($latestRequests.Count -ne 1) { throw 'Expected one Release metadata request for the startup' }
     Write-Host "PASS automatic signed $current -> $next with original encrypted settings"
 } catch {
     $logPath = Join-Path $app 'logs/update.log'

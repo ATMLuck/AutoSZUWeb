@@ -10,6 +10,8 @@
 namespace Update {
 void Fetch(const std::string& url, std::ostream& out, size_t limit)
 {
+    if (const char* log = std::getenv("AUTOSZUWEB_FIXTURE_REQUEST_LOG"))
+        std::ofstream(log, std::ios::app) << url << '\n';
     const std::filesystem::path feed = std::getenv("AUTOSZUWEB_FIXTURE_FEED");
     std::filesystem::path file;
     if (url == "https://api.github.com/repos/ATMLuck/AutoSZUWeb/releases/latest")

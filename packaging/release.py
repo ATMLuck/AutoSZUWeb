@@ -1,4 +1,4 @@
-"""Assemble the three tested binaries and sign the exact manifest bytes."""
+"""Assemble the Windows update and any notarized macOS packages."""
 import hashlib
 import json
 import os
@@ -17,10 +17,13 @@ def assemble(tag, directory, key):
     if public != bytes.fromhex("302a300506032b6570032100" + os.environ["AUTOSZUWEB_UPDATE_KEY"]):
         raise ValueError("Release signing key differs from the public key embedded by CI")
     files = {"Windows-x64": directory / "AutoSZUWeb.exe"}
-    for arch in ("arm64", "x86_64"):
-        files["macOS-" + arch] = directory / f"AutoSZUWeb-{version}-macOS-{arch}.dmg"
-    if set(directory.iterdir()) != set(files.values()):
-        raise ValueError("Release must contain exactly the three expected build artifacts")
+    macos = {"macOS-" + arch: directory / f"AutoSZUWeb-{version}-macOS-{arch}.dmg"
+             for arch in ("arm64", "x86_64")}
+    incoming = set(directory.iterdir())
+    if incoming.intersection(macos.values()):
+        files.update(macos)
+    if incoming != set(files.values()):
+        raise ValueError("Expected Windows and, when notarized, both macOS architectures")
     assets = {}
     for platform, path in files.items():
         if platform == "Windows-x64":

@@ -42,7 +42,7 @@ AutoSZUWeb 是深圳大学校园网后台自动认证工具：配置一次校园
 | 4 | 首次配置向导 | 桌面 `userdata.txt` 模板生成 → 读取前两行（卡号/密码）→ 加密入库 → 删除明文文件；模板含提示文本，未替换即报错 |
 | 5 | 凭据本地加密 | Windows DPAPI（绑定当前用户）；macOS 登录钥匙串保存 256 位随机密钥 + AES-256-GCM（随机 IV）加密配置；Linux 测试桩使用固定密钥 |
 | 6 | 开机自启动（含自修复） | Windows：自复制到 `%APPDATA%\AutoSZUWeb\` 并写 HKCU Run 注册表值；macOS：写用户级 LaunchAgent plist。每次启动都重新注册，允许用户移动 .app 后路径自动更新 |
-| 7 | 后台自动认证开关 | `setting.json` 的 `AutoAuth` 字段（默认 `true`，缺省/损坏回退为开）；常驻实例每个周期重读该字段，运行中修改约 10 秒内生效，关闭时完全静默（无任何网络请求） |
+| 7 | 后台自动认证开关 | `setting.json` 的 `AutoAuth` 字段（默认 `true`，缺省/损坏回退为开）；常驻实例每个周期重读该字段，运行中修改约 10 秒内生效，关闭时暂停后台认证和连通性探测 |
 | 8 | 命令行接口 | `卡号 密码` 手动认证一次、`--auto true\|false` 修改开关、`--uninstall` 完全卸载、`--help`/`-h` 帮助；未知参数退出码 2；Windows 下宽字符 argv 转 UTF-8、GUI 子系统自动附加控制台 |
 | 9 | 手动认证模式 | 认证一次即退出：不写配置、不注册自启动、跳过单实例守卫；结果输出到控制台，无控制台时回退弹窗 |
 | 10 | 一键完全卸载 | `--uninstall`：确认弹窗 → 摘自启动 → 删共享数据（数据目录 + 桌面 userdata.txt）→ 平台善后（Windows 延迟自删运行中的 exe / macOS 钥匙串 + .app + bootout）→ 残留清单报告 |
@@ -51,9 +51,9 @@ AutoSZUWeb 是深圳大学校园网后台自动认证工具：配置一次校园
 | 13 | 平台差异化 UI | Windows `MessageBoxW` 弹窗（含首次认证结果）；macOS 自绘 `NSPanel` 模态面板（LSUIElement 后台应用，弹窗时临时切换激活策略）；Linux 桩输出 stdout |
 | 14 | 旧配置自动迁移 | Windows 上若发现早期版本的 `%APPDATA%\autoWEB.json`，自动复制为 `setting.json` 并删除旧文件 |
 | 15 | CI 自动构建 | GitHub Actions：Windows（UCRT64）+ macOS arm64（macos-15）+ macOS x86_64（macos-15-intel）三矩阵，含测试、app bundle 校验与自包含 DMG 打包 |
-| 16 | 签名自动更新 | 常驻进程通过独立任务查询 GitHub 最新正式 Release，验证 Ed25519 清单和资产 SHA-256。平台更新进程在同卷替换程序，等待新版确认配置可解密，失败回滚并记录失败版本。 |
+| 16 | 启动时检查更新 | 常驻进程每次启动只查询一次 GitHub 最新正式 Release。Windows 正式客户端验签后自动替换，失败则回滚。macOS 有新版时弹窗提示手动更新。 |
 
-v1.5.0 的版本比较和签名验证位于 `src/update_manifest.cpp`，网络调度和事务交接分别位于 `src/update_client.cpp` 与 `src/update_install.cpp`。状态存放在数据目录的 `updates/`，维护锁协调常驻启动、替换和卸载。Windows 通过独立 helper.exe 替换目标，macOS 交换完整的已签名 bundle。维护中的附加登录恢复项使旧版可以在下次登录时处理未完成事务。正式版的构建公钥、签名凭据和工作流见 [发布说明](../README.md#正式发布)。
+版本比较和签名验证位于 `src/update_manifest.cpp`，启动查询位于 `src/update_client.cpp`。Windows 使用独立 helper.exe 在同卷替换文件，更新状态存放在数据目录的 `updates/`。macOS 用独立进程展示 AppKit 弹窗，常驻进程继续监控网络。正式发布配置见 [发布说明](../README.md#正式发布)。
 
 ## 3. 总体架构
 
@@ -222,13 +222,13 @@ callbacks.networkCheck = [&] {
     return !Config::ReadAutoAuthEnabled(loginPath) || NetworkCheck();
 };
 callbacks.sleep = [](std::chrono::milliseconds d) { std::this_thread::sleep_for(d); };
-callbacks.shouldStop = [] { return false; };   // 常驻，永不主动退出
+// Windows 更新就绪时，shouldStop 通知常驻实例退出并交接。
 
 Runtime::RunMonitorLoop(online ? ConnectionState::Online : ConnectionState::Offline,
                         callbacks);
 ```
 
-门控语义（`AutoAuth=false` 时**完全静默**，不发任何网络请求）：
+校园网认证门控语义（启动时的 GitHub 检查独立执行）：
 
 | 当前状态 | `AutoAuth = true` | `AutoAuth = false` |
 |---|---|---|

@@ -45,7 +45,7 @@ jobs:
       - name: Upload Windows executable
         uses: actions/upload-artifact@v4
         with:
-          name: AutoSZUWeb-Windows
+          name: AutoSZUWeb-Release-Windows
           path: build-ci/AutoSZUWeb.exe
 
   macos:
@@ -66,8 +66,6 @@ jobs:
       - name: Install dependencies
         run: brew install cmake ninja curl openssl@3 nlohmann-json dylibbundler
       - name: Configure
-        env:
-          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: >-
           cmake -S . -B build-ci -G Ninja
           -DCMAKE_BUILD_TYPE=Release
@@ -91,7 +89,7 @@ jobs:
           AUTOSZUWEB_LAUNCH_AGENT_DIR: ${{ runner.temp }}/LaunchAgents
           AUTOSZUWEB_KEYCHAIN_SERVICE: com.autoszuweb.AutoSZUWeb.ci.${{ github.run_id }}.${{ github.run_attempt }}.${{ matrix.arch }}
         run: ctest --test-dir build-ci --output-on-failure
-      - name: Rehearse macOS update and rollback with a disposable Keychain
+      - name: Verify macOS checks once and reminds users to update manually
         timeout-minutes: 8
         run: python3 tests/upgrade_macos.py
       - name: Verify and remove test keychain
@@ -109,8 +107,25 @@ jobs:
           lipo -info build-ci/AutoSZUWeb.app/Contents/MacOS/AutoSZUWeb | grep -qw ${{ matrix.arch }}
           plutil -lint build-ci/AutoSZUWeb.app/Contents/Info.plist
           test "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' build-ci/AutoSZUWeb.app/Contents/Info.plist)" = "true"
-      - name: Import Developer ID for tagged releases
+      - name: Check whether tagged macOS packages can be notarized
+        id: macos-signing
         if: github.ref_type == 'tag'
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          IDENTITY: ${{ vars.MACOS_SIGN_IDENTITY }}
+          TEAM: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          configured=false
+          if [[ -n "$CERTIFICATE" && -n "$PASSWORD" && -n "$IDENTITY" && "$IDENTITY" != "-" &&
+                -n "$TEAM" && -n "$APPLE_ID" && -n "$NOTARY_PASSWORD" ]]; then
+            configured=true
+          fi
+          echo "configured=$configured" >> "$GITHUB_OUTPUT"
+      - name: Import Developer ID for tagged releases
+        if: steps.macos-signing.outputs.configured == 'true'
         env:
           CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE_P12 }}
           PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -131,15 +146,11 @@ jobs:
         env:
           APP_SOURCE: ${{ github.workspace }}/build-ci/AutoSZUWeb.app
           DIST_DIR: ${{ runner.temp }}/macos-dist
-          MACOS_SIGN_IDENTITY: ${{ github.ref_type == 'tag' && vars.MACOS_SIGN_IDENTITY || '' }}
-          APPLE_TEAM_ID: ${{ github.ref_type == 'tag' && vars.APPLE_TEAM_ID || '' }}
-          APPLE_ID: ${{ github.ref_type == 'tag' && secrets.APPLE_ID || '' }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ github.ref_type == 'tag' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          MACOS_SIGN_IDENTITY: ${{ steps.macos-signing.outputs.configured == 'true' && vars.MACOS_SIGN_IDENTITY || '' }}
+          APPLE_TEAM_ID: ${{ steps.macos-signing.outputs.configured == 'true' && vars.APPLE_TEAM_ID || '' }}
+          APPLE_ID: ${{ steps.macos-signing.outputs.configured == 'true' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ steps.macos-signing.outputs.configured == 'true' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
         run: |
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            : "${MACOS_SIGN_IDENTITY:?}" "${APPLE_TEAM_ID:?}" "${APPLE_ID:?}" "${APPLE_APP_SPECIFIC_PASSWORD:?}"
-            [[ "$MACOS_SIGN_IDENTITY" != "-" ]]
-          fi
           chmod +x package_macos.sh
           ./package_macos.sh
       - name: Run the app from the packaged DMG
@@ -156,10 +167,10 @@ jobs:
           bundle="$mount/AutoSZUWeb.app"
           version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$bundle/Contents/Info.plist")"
           [[ "$("$bundle/Contents/MacOS/AutoSZUWeb" --version)" == "$version" ]]
-      - name: Upload self-contained macOS test DMG
+      - name: Upload self-contained macOS DMG
         uses: actions/upload-artifact@v4
         with:
-          name: AutoSZUWeb-macOS-${{ matrix.arch }}-dmg
+          name: AutoSZUWeb-${{ steps.macos-signing.outputs.configured == 'true' && 'Release' || 'Test' }}-macOS-${{ matrix.arch }}-dmg
           path: ${{ runner.temp }}/macos-dist/*.dmg
 
   release:
@@ -173,6 +184,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+          pattern: AutoSZUWeb-Release-*
           merge-multiple: true
       - name: Assemble and sign release
         env:
