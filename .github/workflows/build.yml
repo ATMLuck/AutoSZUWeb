@@ -142,6 +142,20 @@ jobs:
           fi
           chmod +x package_macos.sh
           ./package_macos.sh
+      - name: Run the app from the packaged DMG
+        env:
+          DIST_DIR: ${{ runner.temp }}/macos-dist
+        run: |
+          set -eu
+          shopt -s nullglob
+          images=("$DIST_DIR"/*.dmg)
+          [[ ${#images[@]} -eq 1 ]]
+          mount="$(mktemp -d)"
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "${images[0]}"
+          trap 'hdiutil detach "$mount"' EXIT
+          bundle="$mount/AutoSZUWeb.app"
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$bundle/Contents/Info.plist")"
+          [[ "$("$bundle/Contents/MacOS/AutoSZUWeb" --version)" == "$version" ]]
       - name: Upload self-contained macOS test DMG
         uses: actions/upload-artifact@v4
         with:

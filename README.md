@@ -169,6 +169,8 @@ CMake 的项目版本生成 Windows 文件版本、运行时版本及 macOS bund
 
 ## 测试
 
+验证分支上的 GitHub Actions 使用隔离配置和临时签名密钥，在 Windows、macOS arm64 和 macOS x86_64 上演练自动升级与回滚。macOS 演练使用临时钥匙串及 ad-hoc 测试包，正式签名和公证由标签发布流程验证。
+
 ```powershell
 cmake -S . -B build/test -G "MinGW Makefiles" -DAUTOSZUWEB_BUILD_TESTS=ON
 cmake --build build/test --parallel

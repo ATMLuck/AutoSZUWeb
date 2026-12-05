@@ -195,7 +195,9 @@ void SetAutoStart()
     fs::create_directories(logDirectory, error);
     fs::path plistPath =
         launchAgents / (std::string(kMacLaunchAgentLabel) + ".plist");
-    std::ofstream plist(plistPath, std::ios::trunc);
+    fs::path temporaryPath = plistPath;
+    temporaryPath += ".tmp";
+    std::ofstream plist(temporaryPath, std::ios::trunc);
     if (!plist)
     {
         AppUI::ShowMessage("无法写入 LaunchAgent 配置：" + plistPath.u8string());
@@ -206,9 +208,18 @@ void SetAutoStart()
         (logDirectory / "launchd.out.log").u8string(),
         (logDirectory / "launchd.err.log").u8string());
     plist.close();
-    fs::permissions(plistPath,
-        fs::perms::owner_read | fs::perms::owner_write,
-        fs::perm_options::replace, error);
+    if (plist)
+    {
+        fs::permissions(temporaryPath,
+            fs::perms::owner_read | fs::perms::owner_write,
+            fs::perm_options::replace, error);
+        if (!error)
+            fs::rename(temporaryPath, plistPath, error);
+        if (!error)
+            return;
+    }
+    fs::remove(temporaryPath, error);
+    AppUI::ShowMessage("无法更新 LaunchAgent 配置：" + plistPath.u8string());
 }
 
 std::vector<std::string> GetUtf8Arguments(int argc, char* argv[])

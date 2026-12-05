@@ -41,13 +41,17 @@ def fixture_processes(root):
             yield int(fields[0]), fields[1]
 
 
-def stop_residents(root):
-    for pid, _ in fixture_processes(root):
+def stop_residents(root, arguments=None):
+    def matching():
+        return [(pid, cmd) for pid, cmd in fixture_processes(root)
+                if arguments is None or cmd.endswith(arguments)]
+
+    for pid, _ in matching():
         try:
             os.kill(pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-    wait_until(lambda: not list(fixture_processes(root)), timeout=5)
+    wait_until(lambda: not matching(), timeout=5)
 
 
 def build_fixtures(root, openssl, public_key):
@@ -138,36 +142,68 @@ def rehearse(root, log):
            "AUTOSZUWEB_KEYCHAIN_SERVICE": service, "AUTOSZUWEB_LAUNCH_AGENT_DIR": str(agent_dir)}
     failures = data / "updates/failed"
     journal = data / "updates/pending"
+    recovery_agent = agent_dir / "com.autoszuweb.AutoSZUWeb.recovery.plist"
 
-    def install_from_feed():
-        process = subprocess.Popen([app / BIN], env=env, stdout=log, stderr=log)
+    def finish(process):
         wait_until(lambda: process.poll() is not None and not journal.exists())
         assert process.returncode == 0, process.returncode
         assert settings.read_bytes() == baseline
-        assert not (agent_dir / "com.autoszuweb.AutoSZUWeb.recovery.plist").exists()
+        assert not recovery_agent.exists()
         wait_until(lambda: any(cmd in (str(app / BIN), str(app / BIN) + " --update-trial")
                                for _, cmd in fixture_processes(root)))
         return plistlib.loads((app / PLIST).read_bytes())["CFBundleShortVersionString"]
+
+    def start():
+        return subprocess.Popen([app / BIN], env=env, stdout=log, stderr=log)
 
     broken = root / "broken" / APP
     broken.parent.mkdir()
     run("/usr/bin/ditto", new, broken)
     stub = root / "early-exit.c"
-    stub.write_text("int main(void) { return 1; }\n")
+    stub.write_text("""
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+int main(void) {
+    const char *marker = getenv("AUTOSZUWEB_FIXTURE_TRIAL_MARKER");
+    if (marker) {
+        FILE *file = fopen(marker, "w");
+        if (file) fclose(file);
+        sleep(120);
+    }
+    return 1;
+}
+""")
     # Replace the signed Mach-O with a real executable that exits before health confirmation.
     (broken / BIN).unlink()
     run("cc", stub, "-o", broken / BIN)
     run("/usr/bin/codesign", "--force", "--sign", "-", broken)
     publish_fixture(feed, broken, next_version, openssl, key)
-    assert install_from_feed() == current
+    assert finish(start()) == current
     assert failures.read_text() == "v" + next_version
     assert (app / BIN).read_bytes() == (old / BIN).read_bytes()
     print("PASS macOS failed trial restored the old bundle")
     stop_residents(root)
 
     failures.unlink()
+    marker = root / "trial-started"
+    env["AUTOSZUWEB_FIXTURE_TRIAL_MARKER"] = str(marker)
+    interrupted = start()
+    wait_until(marker.exists)
+    assert interrupted.poll() == 0 and journal.exists()
+    recovery_args = plistlib.loads(recovery_agent.read_bytes())["ProgramArguments"]
+    stop_residents(root, " --apply-update")
+    stop_residents(root, " --update-trial")
+    env.pop("AUTOSZUWEB_FIXTURE_TRIAL_MARKER")
+    restored = subprocess.Popen(recovery_args, env=env, stdout=log, stderr=log)
+    assert finish(restored) == current
+    assert (app / BIN).read_bytes() == (old / BIN).read_bytes()
+    print("PASS macOS interrupted post-swap transaction recovered from its backup")
+    stop_residents(root)
+
+    failures.unlink()
     publish_fixture(feed, new, next_version, openssl, key)
-    assert install_from_feed() == next_version
+    assert finish(start()) == next_version
     assert (app / BIN).read_bytes() == (new / BIN).read_bytes()
     agent = plistlib.loads((agent_dir / "com.autoszuweb.AutoSZUWeb.plist").read_bytes())
     assert agent["ProgramArguments"] == [str(app / BIN)]
