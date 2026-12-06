@@ -266,7 +266,7 @@ bool SrunLogin(const std::string& account, const std::string& password, std::str
             std::string client_ip = data.value("client_ip", "");
             if (!error.empty() && error != "ok")
             {
-                message = data.value("error_msg", data.value("error", "获取认证挑战失败"));
+                message = "教学区认证服务器拒绝挑战请求";
             }
             else if (challenge.empty() || client_ip.empty())
             {
@@ -312,8 +312,7 @@ bool SrunLogin(const std::string& account, const std::string& password, std::str
                     if (ok)
                         message = "教学 / 办公区认证成功";
                     else
-                        message = resp.value("error_msg",
-                            resp.value("error", resp.value("res", "认证失败")));
+                        message = "教学区认证服务器拒绝登录";
                 }
             }
         }

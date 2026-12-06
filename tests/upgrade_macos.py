@@ -6,6 +6,7 @@ import plistlib
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -115,6 +116,8 @@ def verify(root):
     verify_startup("v" + version, False, observe_monitor=True)
     verify_startup(newer, True)
     print("PASS macOS checks once per startup and renders a manual-update reminder without fetching assets")
+    set_release("v" + version)
+    subprocess.run([sys.executable, REPO / "tests/cli_integration.py", app / BIN], env=env, check=True)
 
 
 if __name__ == "__main__":

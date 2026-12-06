@@ -43,7 +43,7 @@ AutoSZUWeb 是深圳大学校园网后台自动认证工具：配置一次校园
 | 5 | 凭据本地加密 | Windows DPAPI（绑定当前用户）；macOS 登录钥匙串保存 256 位随机密钥 + AES-256-GCM（随机 IV）加密配置；Linux 测试桩使用固定密钥 |
 | 6 | 开机自启动（含自修复） | Windows：自复制到 `%APPDATA%\AutoSZUWeb\` 并写 HKCU Run 注册表值；macOS：写用户级 LaunchAgent plist。每次启动都重新注册，允许用户移动 .app 后路径自动更新 |
 | 7 | 后台自动认证开关 | `setting.json` 的 `AutoAuth` 字段（默认 `true`，缺省/损坏回退为开）；常驻实例每个周期重读该字段，运行中修改约 10 秒内生效，关闭时暂停后台认证和连通性探测 |
-| 8 | 命令行接口 | `卡号 密码` 手动认证一次、`--auto true\|false` 修改开关、`--uninstall` 完全卸载、`--help`/`-h` 帮助；未知参数退出码 2；Windows 下宽字符 argv 转 UTF-8、GUI 子系统自动附加控制台 |
+| 8 | 命令行接口 | `--cli` 提供凭据、认证、常驻、自启、PATH、日志、更新和卸载命令。保留既有位置参数与选项，支持 UTF-8 JSON 输出、隐藏密码输入和 stdin。 |
 | 9 | 手动认证模式 | 认证一次即退出：不写配置、不注册自启动、跳过单实例守卫；结果输出到控制台，无控制台时回退弹窗 |
 | 10 | 一键完全卸载 | `--uninstall`：确认弹窗 → 摘自启动 → 删共享数据（数据目录 + 桌面 userdata.txt）→ 平台善后（Windows 延迟自删运行中的 exe / macOS 钥匙串 + .app + bootout）→ 残留清单报告 |
 | 11 | 单实例保护 | Windows 命名互斥体 / POSIX `flock`；锁路径 `<数据目录>/AutoSZUWeb.instance.lock`；`--auto` 用临时守卫探测常驻实例是否在运行 |
@@ -189,7 +189,9 @@ Cli::Parse(args)                 # 纯函数，无副作用
 
 - **Help / UsageError 依赖控制台**：`PrepareCliConsole()` 返回 false（Windows 双击启动无控制台）时不输出任何内容，仅返回退出码——CLI 功能面向终端使用；
 - **OneShotAuth / SetAutoAuth / Uninstall 均跳过单实例守卫**：可与常驻实例并存；输出优先走控制台，无控制台时回退 `AppUI::ShowMessage` 弹窗；
-- **SetAutoAuth 的常驻探测**：构造一个临时 `SingleInstanceGuard` 试探锁文件——抢不到锁说明常驻实例在运行，据此提示"约 10 秒内生效"。
+- **常驻探测**通过 `Runtime::ProbeInstance` 查看现存锁状态，避免查询创建锁文件。常驻实例以本次启动的唯一令牌发布就绪状态，并识别匹配令牌的停止请求。
+
+新命令由 Core 中的 `Cli::Parse` 解析，应用目标的 `Commands::Run` 负责执行与终端输出。只读命令使用 `GetDataDirectory` 和 `GetConfigLocation` 定位文件。配置写入经 `Config::Modify` 加锁、保留已有字段并原子替换。全局 CLI 的偏好和登记项归属独立保存在 `global-cli.json`，安装副本的正常启动按该偏好登记用户 Path 或 macOS 命令链接。
 
 ### 4.2 首次配置（ConfigureNewUser）
 

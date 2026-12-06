@@ -32,6 +32,17 @@ void RemoveAutoStart()
     // Linux 分支仅为开发期编译与测试桩。
 }
 
+bool IsAutoStartRegistered() { return false; }
+
+void ApplyAutoStart(bool) {}
+
+void DisableCliSystemPrompts() {}
+
+std::filesystem::path CliExecutablePath()
+{
+    return std::filesystem::read_symlink("/proc/self/exe");
+}
+
 bool RemoveCredentialKey(std::string&)
 {
     // 测试桩使用固定内存密钥，无系统痕迹。

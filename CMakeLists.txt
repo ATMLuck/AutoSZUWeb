@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(AutoSZUWeb VERSION 1.5.0 LANGUAGES CXX)
+project(AutoSZUWeb VERSION 1.5.1 LANGUAGES CXX)
 
 set(AUTOSZUWEB_UPDATE_KEY "$ENV{AUTOSZUWEB_UPDATE_KEY}" CACHE STRING "Ed25519 release public key, 64 hexadecimal characters")
 if(AUTOSZUWEB_UPDATE_KEY)
@@ -35,6 +35,9 @@ set(AUTOSZUWEB_CORE_SOURCES
 
 set(AUTOSZUWEB_APP_SOURCES
     src/AutoSZUWeb.cpp
+    src/commands.cpp
+    src/global_cli.cpp
+    src/resident.cpp
     src/web.cpp
     src/srun.cpp
     src/update_client.cpp
@@ -81,6 +84,7 @@ elseif(APPLE)
         src/macos/ui.mm
         src/macos/sys.cpp
         src/macos/file_path.cpp
+        src/posix/cli_terminal.cpp
         src/posix/network.cpp
         src/posix/single_instance.cpp)
     find_package(OpenSSL REQUIRED)
@@ -91,6 +95,7 @@ elseif(UNIX AND AUTOSZUWEB_BUILD_TESTS)
         src/linux/ui.cpp
         src/linux/sys.cpp
         src/linux/file_path.cpp
+        src/posix/cli_terminal.cpp
         src/posix/network.cpp
         src/posix/single_instance.cpp)
     find_package(OpenSSL REQUIRED)
@@ -126,7 +131,7 @@ if(WIN32 OR APPLE)
     target_link_libraries(AutoSZUWeb PRIVATE AutoSZUWebCore)
 
     if(WIN32)
-        target_sources(AutoSZUWeb PRIVATE src/windows/update.cpp)
+        target_sources(AutoSZUWeb PRIVATE src/windows/update.cpp src/windows/global_cli.cpp)
         target_link_libraries(AutoSZUWeb PRIVATE version)
         target_compile_definitions(AutoSZUWeb PRIVATE CURL_STATICLIB)
         target_link_directories(AutoSZUWeb PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lib)
@@ -140,7 +145,7 @@ if(WIN32 OR APPLE)
             ws2_32 crypt32 bcrypt wldap32 iphlpapi secur32 shell32
         )
     elseif(APPLE)
-        target_sources(AutoSZUWeb PRIVATE src/macos/update_notice.cpp)
+        target_sources(AutoSZUWeb PRIVATE src/macos/update_notice.cpp src/macos/global_cli.cpp)
         find_package(CURL REQUIRED)
         find_package(OpenSSL REQUIRED)
         find_package(nlohmann_json CONFIG REQUIRED)

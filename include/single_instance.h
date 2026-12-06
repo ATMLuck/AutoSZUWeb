@@ -5,6 +5,9 @@
 
 namespace Runtime
 {
+    enum class LockState { Idle, Held, Unknown };
+    LockState ProbeInstance(const std::filesystem::path& lockPath);
+
     class SingleInstanceGuard
     {
     public:

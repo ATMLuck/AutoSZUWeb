@@ -51,6 +51,13 @@ std::string Check()
         (ParseVersion(release.tag) > ParseVersion(Build::Version) ? "（有新版本）" : "（已是最新或更高版本）");
 }
 
+nlohmann::json CheckDetails()
+{
+    const auto release = Latest();
+    return {{"local_version", Build::Version}, {"latest_tag", release.tag},
+            {"update_available", ParseVersion(release.tag) > ParseVersion(Build::Version)}};
+}
+
 #ifdef _WIN32
 static bool DownloadAndHandoff(const Release& release)
 {

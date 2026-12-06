@@ -3,6 +3,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <nlohmann/json_fwd.hpp>
 #include "single_instance.h"
 
 namespace Update {
@@ -12,6 +13,7 @@ fs::path MaintenanceLock();
 std::unique_ptr<Runtime::SingleInstanceGuard> WaitForMaintenance();
 void Log(const std::string& message);
 std::string Check();
+nlohmann::json CheckDetails();
 bool CheckAtStartup();
 #ifdef __APPLE__
 void ShowUpdateNotice(const std::string& tag);
@@ -27,7 +29,7 @@ void WriteAtomic(const fs::path& path, const std::string& bytes);
 namespace Platform {
 std::string Name();
 fs::path Target();
-bool RouteStartup();
+bool RouteStartup(bool explicitResident = false);
 void StartHelper(bool recover);
 void ArmRecovery(const fs::path& staged);
 void DisarmRecovery();

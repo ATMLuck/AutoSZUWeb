@@ -16,6 +16,18 @@
 
 namespace fs = std::filesystem;
 
+fs::path GetDataDirectory()
+{
+    const auto root = GetUsersFolderPath();
+    return root.empty() ? fs::path{} : root / "AutoSZUWeb";
+}
+
+fs::path GetConfigLocation()
+{
+    const auto directory = GetDataDirectory();
+    return directory.empty() ? fs::path{} : directory / "setting.json";
+}
+
 namespace
 {
     void FillTimeBuffers(char* timeBuffer, size_t timeSize,

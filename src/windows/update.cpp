@@ -53,7 +53,7 @@ static Process Spawn(const fs::path& exe, const std::wstring& option)
 
 void StartResident() { Spawn(Target(),L""); }
 
-bool RouteStartup()
+bool RouteStartup(bool explicitResident)
 {
     auto installed = Target();
     if (fs::exists(installed) && fs::equivalent(Self(),installed)) return false;
@@ -67,7 +67,8 @@ bool RouteStartup()
             throw std::system_error(error,std::system_category(),"请先退出旧版常驻实例后再升级");
         }
     }
-    StartResident();
+    if (explicitResident) Spawn(installed, L"--resident-start");
+    else StartResident();
     return true;
 }
 

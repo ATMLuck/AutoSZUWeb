@@ -15,7 +15,8 @@ namespace Cli
         Version,
         Uninstall,     // --uninstall：从本机完全卸载
         Help,          // --help / -h
-        UsageError     // 未知或多余参数
+        UsageError,    // 未知或多余参数
+        Command
     };
 
     struct Parsed
@@ -24,10 +25,16 @@ namespace Cli
         std::string account;
         std::string password;
         bool autoAuthEnabled = false;
+        std::string command;
+        std::string date;
+        unsigned tail = 50;
+        bool json = false;
+        bool passwordStdin = false;
+        bool yes = false;
     };
 
     // 解析不含程序名的命令行参数（UTF-8）。纯函数，无副作用。
     Parsed Parse(const std::vector<std::string>& args);
 
-    void PrintUsage(std::ostream& output);
+    void PrintUsage(std::ostream& output, const std::string& group = {});
 }

@@ -9,6 +9,8 @@ void SetAutoStart();
 
 // 移除自启动注册（Windows 的 Run 注册表值 / macOS 的 LaunchAgent plist）。
 void RemoveAutoStart();
+bool IsAutoStartRegistered();
+void ApplyAutoStart(bool enabled);
 
 // 删除平台凭据密钥（macOS 钥匙串条目）。Windows DPAPI 密文保存在配置文件
 // 内、Linux 测试桩使用内存密钥，均无独立密钥，直接返回成功。
@@ -27,6 +29,10 @@ std::vector<std::string> GetUtf8Arguments(int argc, char* argv[]);
 // CLI 模式下准备控制台输出，返回标准输出是否可用。Windows GUI 子系统程序需要
 // 附加父进程控制台或确认输出已被重定向；其余平台始终可用。
 bool PrepareCliConsole();
+bool CliInputIsTerminal();
+void DisableCliSystemPrompts();
+std::string ReadCliPassword();
+std::filesystem::path CliExecutablePath();
 
 // 平台凭据保护：Windows 使用 DPAPI；macOS 使用 Keychain 密钥 + AES-256-GCM。
 std::string EncryptStr(const std::string& plaintext);

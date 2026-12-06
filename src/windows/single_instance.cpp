@@ -26,6 +26,15 @@ namespace
     }
 }
 
+Runtime::LockState Runtime::ProbeInstance(const fs::path& lockPath)
+{
+    HANDLE mutex = OpenMutexW(SYNCHRONIZE, FALSE, MutexNameForPath(lockPath).c_str());
+    if (!mutex)
+        return GetLastError() == ERROR_FILE_NOT_FOUND ? LockState::Idle : LockState::Unknown;
+    CloseHandle(mutex);
+    return LockState::Held;
+}
+
 struct Runtime::SingleInstanceGuard::Impl
 {
     bool primary = false;

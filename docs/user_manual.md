@@ -119,6 +119,23 @@ brew install dylibbundler
 
 ### 4.2 命令行用法
 
+首次正常启动后，Windows 将 `%APPDATA%\AutoSZUWeb` 加入用户 Path，macOS 在 `~/.local/bin` 安装指向应用的命令入口，并为受支持的登录 shell 配置搜索路径。重新打开终端后可在任意目录执行 `AutoSZUWeb status`。若终端仍找不到命令，用程序完整路径执行 `--cli path status` 查看原因。
+
+下列命令使用 `AutoSZUWeb --cli` 前缀。
+
+| 命令 | 用途 |
+| --- | --- |
+| `config set-credentials --account 卡号`、`config show` | 隐藏输入并保存密码，查看配置状态。换密后用 `resident restart` 让常驻进程加载新凭据。 |
+| `auth --saved`、`auth --account 卡号` | 用已保存凭据或现场输入的凭据认证一次，无需启动常驻。 |
+| `resident start\|stop\|restart`、`status` | 管理和查询常驻实例。 |
+| `config auto-auth on\|off`、`autostart status\|enable\|disable` | 独立管理后台自动认证和登录自启。 |
+| `network check`、`update check` | 主动探测网络和查询最新正式版本。 |
+| `logs auth [--date YYYY-MM-DD] [--tail N]`、`logs update [--tail N]` | 查看认证和更新记录摘要。 |
+| `path status\|enable\|disable` | 查看或修改全局入口。关闭后，从完整路径执行 enable 可恢复。升级和重启会保留关闭设置。 |
+| `uninstall [--yes]` | 完全卸载。无人值守时需要 `--yes`。 |
+
+在操作命令末尾加 `--json` 可获得一个 UTF-8 JSON 对象。退出码 0 表示完成，1 表示操作失败，2 表示参数错误。通过管道提供密码时用 `--password-stdin`，输入一行 UTF-8 文本。
+
 | 命令 | 作用 | 退出码 |
 |---|---|---|
 | `AutoSZUWeb` | 后台常驻模式（默认） | 0 |
@@ -160,6 +177,7 @@ brew install dylibbundler
 | `Account` | string | 校园卡号（平台加密后的密文） |
 | `Password` | string | 统一身份认证密码（密文） |
 | `AutoAuth` | bool（可选） | 是否后台自动认证，默认 `true`；`--auto` 修改的就是此字段 |
+| `AutoStart` | bool（可选） | 是否登录自启动，默认 `true` |
 
 - 密文格式：Windows 为 DPAPI 密文的 Base64；macOS 为 `v1:` 前缀 + Base64（IV ‖ 密文 ‖ GCM 校验标签）；
 - `AutoAuth` 字段缺失或解析失败时一律视为 `true`（与旧版本配置兼容）；

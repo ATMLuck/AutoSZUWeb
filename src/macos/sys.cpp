@@ -1,6 +1,7 @@
 #include "sys.h"
 
 #include "app_ui.h"
+#include "config.h"
 #include "credential_crypto.h"
 #include "file_path.h"
 #include "platform_support.h"
@@ -96,7 +97,7 @@ namespace
         return key;
     }
 
-    std::vector<unsigned char> PlatformEncryptionKey()
+    std::vector<unsigned char> PlatformEncryptionKey(bool create)
     {
         OSStatus status = errSecSuccess;
         std::vector<unsigned char> existingKey = ReadMacKeychainKey(status);
@@ -108,6 +109,11 @@ namespace
         if (status != errSecItemNotFound)
         {
             CredentialCrypto::SetError("读取 macOS 登录钥匙串失败：" + MacStatusMessage(status));
+            return {};
+        }
+        if (!create)
+        {
+            CredentialCrypto::SetError("macOS 登录钥匙串中没有凭据密钥");
             return {};
         }
 
@@ -175,51 +181,61 @@ namespace
     }
 }
 
-void SetAutoStart()
+fs::path CliExecutablePath()
 {
-    fs::path executable = CurrentExecutablePath();
-    fs::path home = std::getenv("HOME") ? fs::u8path(std::getenv("HOME")) : fs::path{};
-    if (executable.empty() || home.empty())
+    const auto path = CurrentExecutablePath();
+    if (path.empty()) throw std::runtime_error("无法读取程序路径");
+    return path;
+}
+
+namespace
+{
+    fs::path LaunchAgentPath()
     {
-        AppUI::ShowMessage("无法获取程序路径或用户主目录，未能注册开机自启");
-        return;
+        if (const char* directory = std::getenv("AUTOSZUWEB_LAUNCH_AGENT_DIR"); directory && *directory)
+            return fs::u8path(directory) / (std::string(kMacLaunchAgentLabel) + ".plist");
+        const char* home = std::getenv("HOME");
+        if (!home || !*home) throw std::runtime_error("无法获取用户主目录");
+        return fs::u8path(home) / "Library" / "LaunchAgents" /
+            (std::string(kMacLaunchAgentLabel) + ".plist");
     }
 
-    fs::path launchAgents = home / "Library" / "LaunchAgents";
-    const char* launchAgentOverride = std::getenv("AUTOSZUWEB_LAUNCH_AGENT_DIR");
-    if (launchAgentOverride && *launchAgentOverride)
-        launchAgents = fs::u8path(launchAgentOverride);
-    fs::path logDirectory = GetUsersFolderPath() / "AutoSZUWeb" / "logs";
-    std::error_code error;
-    fs::create_directories(launchAgents, error);
-    fs::create_directories(logDirectory, error);
-    fs::path plistPath =
-        launchAgents / (std::string(kMacLaunchAgentLabel) + ".plist");
-    fs::path temporaryPath = plistPath;
-    temporaryPath += ".tmp";
-    std::ofstream plist(temporaryPath, std::ios::trunc);
-    if (!plist)
+    std::string LaunchAgentContents()
     {
-        AppUI::ShowMessage("无法写入 LaunchAgent 配置：" + plistPath.u8string());
+        const auto logs = GetDataDirectory() / "logs";
+        return PlatformSupport::BuildLaunchAgentPlist(CliExecutablePath().u8string(),
+            (logs / "launchd.out.log").u8string(), (logs / "launchd.err.log").u8string());
+    }
+}
+
+bool IsAutoStartRegistered()
+{
+    const auto path = LaunchAgentPath();
+    if (!fs::exists(path)) return false;
+    std::ifstream input(path, std::ios::binary);
+    if (!input) throw std::runtime_error("无法读取 LaunchAgent");
+    const std::string contents{std::istreambuf_iterator<char>(input), {}};
+    return contents == LaunchAgentContents();
+}
+
+void ApplyAutoStart(bool enabled)
+{
+    const auto path = LaunchAgentPath();
+    if (!enabled)
+    {
+        fs::remove(path);
         return;
     }
-    plist << PlatformSupport::BuildLaunchAgentPlist(
-        executable.u8string(),
-        (logDirectory / "launchd.out.log").u8string(),
-        (logDirectory / "launchd.err.log").u8string());
-    plist.close();
-    if (plist)
-    {
-        fs::permissions(temporaryPath,
-            fs::perms::owner_read | fs::perms::owner_write,
-            fs::perm_options::replace, error);
-        if (!error)
-            fs::rename(temporaryPath, plistPath, error);
-        if (!error)
-            return;
-    }
-    fs::remove(temporaryPath, error);
-    AppUI::ShowMessage("无法更新 LaunchAgent 配置：" + plistPath.u8string());
+    if (IsAutoStartRegistered()) return;
+    fs::create_directories(path.parent_path());
+    fs::create_directories(GetDataDirectory() / "logs");
+    Config::WriteAtomic(path, LaunchAgentContents());
+}
+
+void SetAutoStart()
+{
+    try { ApplyAutoStart(true); }
+    catch (const std::exception& error) { AppUI::ShowMessage(error.what()); }
 }
 
 std::vector<std::string> GetUtf8Arguments(int argc, char* argv[])
@@ -236,17 +252,14 @@ bool PrepareCliConsole()
     return true;
 }
 
+void DisableCliSystemPrompts()
+{
+    SecKeychainSetUserInteractionAllowed(false);
+}
+
 void RemoveAutoStart()
 {
-    fs::path home = std::getenv("HOME") ? fs::u8path(std::getenv("HOME")) : fs::path{};
-    if (home.empty())
-        return;
-    fs::path launchAgents = home / "Library" / "LaunchAgents";
-    const char* launchAgentOverride = std::getenv("AUTOSZUWEB_LAUNCH_AGENT_DIR");
-    if (launchAgentOverride && *launchAgentOverride)
-        launchAgents = fs::u8path(launchAgentOverride);
-    std::error_code error;
-    fs::remove(launchAgents / (std::string(kMacLaunchAgentLabel) + ".plist"), error);
+    ApplyAutoStart(false);
 }
 
 bool RemoveCredentialKey(std::string& error)
@@ -309,7 +322,7 @@ bool RemovePlatformResidue(std::vector<fs::path>& leftovers, std::string& error)
 
 std::string EncryptStr(const std::string& plaintext)
 {
-    std::vector<unsigned char> key = PlatformEncryptionKey();
+    std::vector<unsigned char> key = PlatformEncryptionKey(true);
     if (key.size() != CredentialCrypto::kAesKeySize)
         return {};
     return CredentialCrypto::EncryptAesGcm(key, plaintext);
@@ -317,7 +330,7 @@ std::string EncryptStr(const std::string& plaintext)
 
 std::string DecryptStr(const std::string& ciphertext)
 {
-    std::vector<unsigned char> key = PlatformEncryptionKey();
+    std::vector<unsigned char> key = PlatformEncryptionKey(false);
     if (key.size() != CredentialCrypto::kAesKeySize)
         return {};
     return CredentialCrypto::DecryptAesGcm(key, ciphertext);

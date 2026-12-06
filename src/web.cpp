@@ -82,11 +82,8 @@ namespace
                         responseMessage.find("认证成功") != std::string::npos;
                     success = resultOk || messageOk;
                     if (success && !resultOk)
-                        note = "服务器回 result=" + std::to_string(responseResult)
-                            + " 原始响应: " + responseBody;
-                    message = responseMessage.empty()
-                        ? (success ? "宿舍区认证成功" : "宿舍区认证失败")
-                        : responseMessage;
+                        note = "服务端结果字段与认证状态不一致";
+                    message = success ? "宿舍区认证成功" : "宿舍区认证失败";
                 }
                 catch (const std::exception&)
                 {
@@ -95,7 +92,7 @@ namespace
             }
             else
             {
-                message = responseBody.empty() ? "宿舍区返回空响应" : responseBody;
+                message = responseBody.empty() ? "宿舍区返回空响应" : "宿舍区响应格式错误";
             }
         }
 

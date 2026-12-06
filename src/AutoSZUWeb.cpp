@@ -1,6 +1,9 @@
 #include "app_ui.h"
 #include "cli.h"
 #include "config.h"
+#include "commands.h"
+#include "global_cli.h"
+#include "resident.h"
 #include "file_path.h"
 #include "runtime.h"
 #include "build_version.h"
@@ -8,21 +11,19 @@
 #include "update_manifest.h"
 #include "single_instance.h"
 #include "sys.h"
-#include "uninstall.h"
 #include "web.h"
 #include "user_data.h"
 
 #include <nlohmann/json.hpp>
 
+
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <future>
 #include <iostream>
 #include <string>
 #include <system_error>
-#include <thread>
 
 namespace fs = std::filesystem;
 
@@ -30,10 +31,11 @@ namespace
 {
     bool FirstBoot = true;
     bool updateTrial = false;
+    bool explicitResident = false;
 
     [[noreturn]] void ExitWithMessage(const std::string& message)
     {
-        if (updateTrial) Update::Log(message);
+        if (updateTrial || explicitResident) Update::Log(message);
         else AppUI::ShowMessage(message, "提示");
         std::exit(1);
     }
@@ -72,7 +74,9 @@ namespace
         }
 
         std::string error;
-        if (!Config::WriteAutoAuthEnabled(configPath, enabled, error))
+        const auto maintenance = Update::WaitForMaintenance();
+        if (!maintenance) error = "正在维护，请稍后重试";
+        if (!maintenance || !Config::WriteAutoAuthEnabled(configPath, enabled, error))
         {
             const std::string message = "修改配置失败：" + error;
             if (PrepareCliConsole())
@@ -83,12 +87,7 @@ namespace
         }
 
         // 探测常驻实例是否在运行，用于提示生效时机。
-        bool residentRunning = false;
-        {
-            Runtime::SingleInstanceGuard probe(
-                configPath.parent_path() / "AutoSZUWeb.instance.lock");
-            residentRunning = !probe.IsPrimary();
-        }
+        const bool residentRunning = Resident::Running().value_or(false);
 
         std::string report =
             enabled ? "已开启后台自动认证。" : "已关闭后台自动认证。";
@@ -110,20 +109,10 @@ namespace
                 "卸载确认", true) == AppUI::Button::Cancel)
             return 0;
 
-        Runtime::SingleInstanceGuard maintenance(Update::MaintenanceLock());
-        if (!maintenance.IsPrimary()
-#ifdef _WIN32
-            || fs::exists(Update::Directory()/"pending")
-#endif
-        )
-        {
-            AppUI::ShowMessage("正在维护或更新尚待恢复，请稍后重试。");
-            return 1;
-        }
         std::string error;
-        const bool ok = Uninstall::RemoveAll(error);
+        const bool ok = Commands::Uninstall(error);
         const std::string report =
-            ok ? std::string("卸载完成。") : "卸载完成，但" + error;
+            ok ? std::string("卸载完成。") : "卸载未完成：" + error;
         if (PrepareCliConsole())
             std::cout << report << '\n';
         else
@@ -133,35 +122,13 @@ namespace
 
     void RunMainLoop()
     {
-        const fs::path loginPath = GetConfigPath();
-        if (loginPath.empty())
-            ExitWithMessage("无法确定配置文件路径。");
-
-        nlohmann::json loginData;
-        try
-        {
-            std::ifstream loginFile(loginPath);
-            if (!loginFile)
-                ExitWithMessage("无法读取配置文件：" + loginPath.u8string());
-            loginFile >> loginData;
-        }
-        catch (const std::exception& error)
-        {
-            ExitWithMessage("配置文件格式错误，请删除后重新配置。\n" +
-                std::string(error.what()));
-        }
-
-        if (!loginData.contains("Account") || !loginData["Account"].is_string() ||
-            !loginData.contains("Password") || !loginData["Password"].is_string())
-            ExitWithMessage("配置文件缺少账号或密码，请删除后重新配置。");
-
-        const std::string account = DecryptStr(loginData["Account"].get<std::string>());
-        const std::string password = DecryptStr(loginData["Password"].get<std::string>());
-        if (account.empty() || password.empty())
-            ExitWithMessage("无法解密账号或密码，请删除配置文件后重新配置。");
-
-        // 每次启动都修复/刷新自启动配置，允许用户移动 .app 后自动更新路径。
-        SetAutoStart();
+        const fs::path loginPath = GetConfigLocation();
+        std::string account, password;
+        try { Config::LoadCredentials(loginPath, account, password); }
+        catch (const std::exception& error) { ExitWithMessage(error.what()); }
+        try { Commands::RefreshAutoStart(); }
+        catch (const std::exception& error) { Update::Log(error.what()); }
+        Resident::Control control;
 #ifdef _WIN32
         if (updateTrial)
         {
@@ -189,12 +156,10 @@ namespace
             // 若此时实际离线则转入离线态并在下一周期自动认证。
             return !Config::ReadAutoAuthEnabled(loginPath) || NetworkCheck();
         };
-        callbacks.sleep = [](std::chrono::milliseconds duration) {
-            std::this_thread::sleep_for(duration);
-        };
+        callbacks.sleep = [&](std::chrono::milliseconds duration) { control.Wait(duration); };
         bool restart = false;
         callbacks.shouldStop = [&] {
-            if (restart) return true;
+            if (restart || control.ShouldStop()) return true;
             if (!update.valid() || update.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
                 return false;
             restart = update.get();
@@ -234,42 +199,8 @@ namespace
         if (!UserData::ReadCredentials(inputPath, account, password, fileError))
             ExitWithMessage(fileError + "。");
 
-        const std::string encryptedAccount = EncryptStr(account);
-        const std::string encryptedPassword = EncryptStr(password);
-        if (encryptedAccount.empty() || encryptedPassword.empty())
-        {
-            const std::string detail = GetCredentialError();
-            ExitWithMessage("系统凭据保护失败，未保存账号密码。"
-                + (detail.empty() ? std::string{} : "\n" + detail));
-        }
-
-        const fs::path configPath = GetConfigPath();
-        if (configPath.empty())
-            ExitWithMessage("无法确定配置文件路径。");
-        fs::path temporaryPath = configPath;
-        temporaryPath += ".tmp";
-        {
-            std::ofstream output(temporaryPath, std::ios::trunc);
-            if (!output)
-                ExitWithMessage("无法创建配置文件。");
-            output << nlohmann::json{
-                {"Account", encryptedAccount},
-                {"Password", encryptedPassword}
-            }.dump(2);
-            if (!output)
-                ExitWithMessage("写入配置文件失败。");
-        }
-
-        std::error_code error;
-        fs::rename(temporaryPath, configPath, error);
-        if (error)
-        {
-            fs::remove(configPath, error);
-            error.clear();
-            fs::rename(temporaryPath, configPath, error);
-        }
-        if (error)
-            ExitWithMessage("保存配置文件失败：" + error.message());
+        try { Config::SaveCredentials(GetConfigLocation(), account, password); }
+        catch (const std::exception& error) { ExitWithMessage(error.what()); }
         std::string removeError;
         if (!UserData::RemoveFile(inputPath, removeError))
             AppUI::ShowMessage(removeError +
@@ -301,7 +232,8 @@ int main(int argc, char* argv[]) try
         return 0;
     }
 #endif
-    const Cli::Parsed parsed = updateTrial ? Cli::Parsed{} : Cli::Parse(args);
+    explicitResident = args.size() == 1 && args.front() == "--resident-start";
+    const Cli::Parsed parsed = updateTrial || explicitResident ? Cli::Parsed{} : Cli::Parse(args);
     if (parsed.action == Cli::Action::Version || parsed.action == Cli::Action::CheckUpdate)
     {
         auto message = parsed.action == Cli::Action::Version ? std::string(Build::Version) : Update::Check();
@@ -313,17 +245,18 @@ int main(int argc, char* argv[]) try
     if (parsed.action == Cli::Action::Help)
     {
         if (PrepareCliConsole())
-            Cli::PrintUsage(std::cout);
+            Cli::PrintUsage(std::cout, parsed.command);
         return 0;
     }
     if (parsed.action == Cli::Action::UsageError)
     {
-        if (PrepareCliConsole())
-        {
-            std::cerr << "参数无效。\n\n";
-            Cli::PrintUsage(std::cerr);
-        }
+        if (PrepareCliConsole()) return Commands::UsageError(parsed.json);
         return 2;
+    }
+    if (parsed.action == Cli::Action::Command)
+    {
+        FirstBoot = false;
+        return Commands::Run(parsed);
     }
     if (parsed.action == Cli::Action::Uninstall)
         return RunUninstall();
@@ -343,18 +276,24 @@ int main(int argc, char* argv[]) try
         maintenance = Update::WaitForMaintenance();
         if (!maintenance) return 0;
 #ifdef _WIN32
-        if (Update::RecoverAtStartup() || Update::Platform::RouteStartup()) return 0;
+        if (Update::RecoverAtStartup() || Update::Platform::RouteStartup(explicitResident)) return 0;
 #endif
     }
+    Resident::ClearStaleReadiness();
     Runtime::SingleInstanceGuard instanceGuard(
         configPath.parent_path() / "AutoSZUWeb.instance.lock");
+    if (!instanceGuard.IsPrimary()) return 0;
+    if (!updateTrial)
+    {
+        try { GlobalCli::SetEnabled(std::nullopt); }
+        catch (const std::exception& error) { Update::Log(error.what()); }
+    }
     maintenance.reset();
-    if (!instanceGuard.IsPrimary())
-        return 0;
+    if (explicitResident) FirstBoot = false;
 
     if (fs::exists(configPath) && fs::is_regular_file(configPath))
         RunMainLoop();
-    else if (!updateTrial)
+    else if (!updateTrial && !explicitResident)
         ConfigureNewUser();
     else return 1;
     return 0;
@@ -362,6 +301,7 @@ int main(int argc, char* argv[]) try
 catch (const std::exception& error)
 {
     if (PrepareCliConsole()) std::cerr << error.what() << '\n';
-    else if (!updateTrial) AppUI::ShowMessage(error.what());
+    else if (explicitResident || updateTrial) Update::Log(error.what());
+    else AppUI::ShowMessage(error.what());
     return 1;
 }

@@ -24,7 +24,7 @@ AutoSZUWeb 是深圳大学校园网后台自动认证工具。配置账号后，
 - 后台常驻、断网自动重连；
 - v1.5.0 起，常驻程序每次启动时查询一次 GitHub 最新正式版。Windows 正式构建验签后自动升级，启动失败自动回滚。macOS 有新版本时弹窗提醒手动升级。
 - 教学/办公区 SRun + 宿舍区 ePortal 双认证；
-- 命令行手动认证：`AutoSZUWeb 卡号 密码` 认证一次后退出；
+- 完整命令行：`AutoSZUWeb --cli help` 查看账号配置、手动认证、常驻管理、自启动、日志、网络诊断、更新与卸载命令；
 - 后台自动认证开关：`--auto true|false` 写入 `setting.json` 的 `AutoAuth` 字段，运行中的实例约 10 秒内生效；
 - 一键卸载：`AutoSZUWeb --uninstall` 清除自启动、配置、日志、凭据密钥与程序本体；
 - Windows 首次认证结果提示；macOS 启动认证结果仅写日志，后台静默运行；
@@ -60,6 +60,10 @@ cmake --build build/windows --parallel
 ```
 
 ### 命令行
+
+v1.5.1 起，程序安装后首次正常启动会为当前用户登记 `AutoSZUWeb` 命令。重新打开终端后，在任意目录运行 `AutoSZUWeb status` 或 `AutoSZUWeb --cli help`。通过 `AutoSZUWeb --cli path disable` 关闭此入口，通过程序完整路径执行 `--cli path enable` 恢复。脚本可用 `--json` 读取结构化结果。
+
+用 `AutoSZUWeb --cli config set-credentials --account 校园卡号` 隐藏输入密码并保存，再用 `AutoSZUWeb --cli auth --saved` 单次认证。未登记全局命令时，用当前目录下的 EXE 或应用包内可执行文件的完整路径。
 
 ```powershell
 # 手动认证一次（成功退出码 0，失败 1；不写配置、不影响自启动与后台实例）

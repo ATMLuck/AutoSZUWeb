@@ -166,6 +166,8 @@ try {
     $latestRequests = @(Get-Content $requestLog | Where-Object { $_ -like '*/releases/latest' })
     if ($latestRequests.Count -ne 1) { throw 'Expected one Release metadata request for the startup' }
     Write-Host "PASS automatic signed $current -> $next with original encrypted settings"
+    python (Join-Path $repo 'tests/cli_integration.py') $candidate
+    if ($LASTEXITCODE) { throw 'CLI integration failed' }
 } catch {
     $logPath = Join-Path $app 'logs/update.log'
     if (Test-Path $logPath) { Get-Content -LiteralPath $logPath }

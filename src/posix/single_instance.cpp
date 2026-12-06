@@ -13,6 +13,17 @@
 
 namespace fs = std::filesystem;
 
+Runtime::LockState Runtime::ProbeInstance(const fs::path& lockPath)
+{
+    const int descriptor = open(lockPath.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (descriptor < 0) return errno == ENOENT ? LockState::Idle : LockState::Unknown;
+    const int result = flock(descriptor, LOCK_EX | LOCK_NB);
+    const int error = errno;
+    close(descriptor);
+    if (result == 0) return LockState::Idle;
+    return error == EWOULDBLOCK ? LockState::Held : LockState::Unknown;
+}
+
 struct Runtime::SingleInstanceGuard::Impl
 {
     bool primary = false;

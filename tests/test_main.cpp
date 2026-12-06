@@ -136,6 +136,21 @@ namespace
             "cli: --auto without value is a usage error");
         Check(Cli::Parse({"--auto", "yes"}).action == Cli::Action::UsageError,
             "cli: --auto with invalid value is a usage error");
+
+        Check(Cli::Parse({"config", "show"}).action == Cli::Action::OneShotAuth,
+            "cli: two legacy arguments still select one-shot auth");
+        Check(Cli::Parse({"status"}).action == Cli::Action::Command,
+            "cli: status is also available as a single argument");
+        const auto authStdin = Cli::Parse({"--cli", "auth", "--account", "fixture", "--password-stdin", "--json"});
+        Check(authStdin.action == Cli::Action::Command && authStdin.passwordStdin && authStdin.json,
+            "cli: automation parses stdin and JSON flags");
+        Check(Cli::Parse({"--cli", "auth", "--saved", "--password-stdin"}).action == Cli::Action::UsageError,
+            "cli: reject incompatible credential sources");
+        Check(Cli::Parse({"--cli", "logs", "auth", "--date", "2024-02-29", "--tail", "7"}).tail == 7 &&
+              Cli::Parse({"--cli", "logs", "auth", "--date", "2025-02-29"}).action == Cli::Action::UsageError,
+            "cli: validate dates and tail counts");
+        Check(Cli::Parse({"--cli", "invalid", "--help"}).action == Cli::Action::UsageError,
+            "cli: unknown commands remain errors with help");
         std::ostringstream usage;
         Cli::PrintUsage(usage);
         Check(usage.str().find("--uninstall") != std::string::npos,
