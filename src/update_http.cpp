@@ -39,11 +39,7 @@ void Fetch(const std::string& url, std::ostream& out, size_t limit)
     curl_easy_setopt(c, CURLOPT_TIMEOUT, limit > 1024*1024 ? 300L : 30L);
     curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 2L);
-#ifdef _WIN32
-    curl_easy_setopt(c, CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_NATIVE_CA));
-#elif defined(__APPLE__)
     curl_easy_setopt(c, CURLOPT_CAINFO, "/etc/ssl/cert.pem");
-#endif
     curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, Receive);
     curl_easy_setopt(c, CURLOPT_WRITEDATA, &sink);
     auto code = curl_easy_perform(c);

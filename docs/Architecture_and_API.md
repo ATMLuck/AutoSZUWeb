@@ -55,6 +55,8 @@ AutoSZUWeb 是深圳大学校园网后台自动认证工具：配置一次校园
 
 版本比较和签名验证位于 `src/update_manifest.cpp`，启动查询位于 `src/update_client.cpp`。Windows 使用独立 helper.exe 在同卷替换文件，更新状态存放在数据目录的 `updates/`。macOS 用独立进程展示 AppKit 弹窗，常驻进程继续监控网络。正式发布配置见 [发布说明](../README.md#正式发布)。
 
+Windows 的 `Update::Fetch` 由 `src/windows/update_http.cpp` 实现，通过 WinHTTP 采用系统代理和 Schannel 的证书校验。更新请求使用 HTTPS，限制重定向次数和响应大小。macOS 的更新下载仍使用 libcurl。
+
 ## 3. 总体架构
 
 ### 3.1 分层结构

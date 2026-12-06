@@ -54,9 +54,8 @@ try {
         Copy-Item -LiteralPath (Join-Path $repo $name) -Destination $source -Recurse
     }
     Copy-Item (Join-Path $repo CMakeLists.txt) $source
-    foreach ($name in @('web','update_http')) {
-        Copy-Item (Join-Path $repo "tests/fixtures/$name.cpp") (Join-Path $source "src/$name.cpp") -Force
-    }
+    Copy-Item (Join-Path $repo 'tests/fixtures/web.cpp') (Join-Path $source 'src/web.cpp') -Force
+    Copy-Item (Join-Path $repo 'tests/fixtures/update_http.cpp') (Join-Path $source 'src/windows/update_http.cpp') -Force
     Copy-Item (Join-Path $repo 'tests/fixtures/network.cpp') (Join-Path $source 'src/windows/network.cpp') -Force
     $cmakeFile = Join-Path $source CMakeLists.txt
     $definition = [IO.File]::ReadAllText($cmakeFile)

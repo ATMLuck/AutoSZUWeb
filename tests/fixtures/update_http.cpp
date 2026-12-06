@@ -1,5 +1,5 @@
-// Linked only in the disposable offline rehearsal. The Release build always
-// links src/update_http.cpp and has no runtime switch for alternate feeds.
+// Linked only in the disposable offline rehearsal. Release builds have no
+// runtime switch for alternate feeds.
 #include "update_http.h"
 #include <cstdlib>
 #include <filesystem>

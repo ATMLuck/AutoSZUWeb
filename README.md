@@ -160,6 +160,8 @@ AutoSZUWeb.app/Contents/MacOS/AutoSZUWeb --uninstall
 
 从 v1.4 或更早版本升级需先退出旧进程并手动覆盖一次，保留配置和密钥。[更新指引](docs/user_manual.md#5-更新)
 
+Windows 更新请求通过 WinHTTP 使用 Windows 的系统代理和 TLS 证书校验。遇到旧客户端证书错误，或已有同版本客户端需要获取修订后的 EXE，可从 Releases 下载并手动覆盖一次。
+
 ### 正式发布
 
 CMake 的项目版本生成 Windows 文件版本、运行时版本及 macOS bundle 版本。DMG 从实际 bundle 读取版本。维护者准备正式版本时，先提交对应源码，再推送匹配的 `vX.Y.Z` 标签。标签工作流构建并测试 Windows x64、macOS arm64 与 x86_64。草稿会上传 Windows 安装包、签名清单和签名，Apple 分发凭据齐全时还会公证并上传两个 macOS 安装包。核对资产后公开 Release。

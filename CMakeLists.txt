@@ -41,7 +41,6 @@ set(AUTOSZUWEB_APP_SOURCES
     src/web.cpp
     src/srun.cpp
     src/update_client.cpp
-    src/update_http.cpp
     src/update_install.cpp
 )
 
@@ -127,12 +126,15 @@ if(WIN32 OR APPLE)
         add_executable(AutoSZUWeb ${AUTOSZUWEB_APP_SOURCES})
     endif()
 
-    target_include_directories(AutoSZUWeb PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_include_directories(AutoSZUWeb PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(AutoSZUWeb PRIVATE AutoSZUWebCore)
 
     if(WIN32)
-        target_sources(AutoSZUWeb PRIVATE src/windows/update.cpp src/windows/global_cli.cpp)
-        target_link_libraries(AutoSZUWeb PRIVATE version)
+        target_sources(AutoSZUWeb PRIVATE
+            src/windows/update.cpp src/windows/update_http.cpp src/windows/global_cli.cpp)
+        target_link_libraries(AutoSZUWeb PRIVATE version winhttp)
         target_compile_definitions(AutoSZUWeb PRIVATE CURL_STATICLIB)
         target_link_directories(AutoSZUWeb PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lib)
         if(MINGW)
@@ -145,7 +147,8 @@ if(WIN32 OR APPLE)
             ws2_32 crypt32 bcrypt wldap32 iphlpapi secur32 shell32
         )
     elseif(APPLE)
-        target_sources(AutoSZUWeb PRIVATE src/macos/update_notice.cpp src/macos/global_cli.cpp)
+        target_sources(AutoSZUWeb PRIVATE
+            src/update_http.cpp src/macos/update_notice.cpp src/macos/global_cli.cpp)
         find_package(CURL REQUIRED)
         find_package(OpenSSL REQUIRED)
         find_package(nlohmann_json CONFIG REQUIRED)
