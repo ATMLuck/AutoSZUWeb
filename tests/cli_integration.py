@@ -20,8 +20,8 @@ def verify(executable, root):
     else:
         home = root / "home"
         home.mkdir()
-        env.update(HOME=str(home), SHELL="/bin/zsh", ZDOTDIR=str(home),
-                   AUTOSZUWEB_CLI_TEST_ENVIRONMENT="isolated-home")
+        # Keep the runner's real HOME for Security.framework's keychain lookup.
+        env.update(SHELL="/bin/zsh", ZDOTDIR=str(home), AUTOSZUWEB_CLI_TEST_ENVIRONMENT=str(home))
 
     def cli(*args, expected=0, secret=None, command=None, active_env=None):
         binary = command or executable
@@ -61,7 +61,8 @@ def verify(executable, root):
         else:
             assert (home / ".local/bin/AutoSZUWeb").is_symlink()
             result = subprocess.run(["/bin/zsh", "-lc", "AutoSZUWeb --cli version --json"],
-                                    capture_output=True, env=env, cwd=root, check=True, timeout=30)
+                                    capture_output=True, env={**env, "HOME": str(home)},
+                                    cwd=root, check=True, timeout=30)
             assert json.loads(result.stdout)["ok"]
         assert cli("path", "disable")["enabled"] is False
         assert cli("resident", "restart")["running"]

@@ -76,9 +76,9 @@ namespace Config
     {
         Modify(path, true, [&](Json& data) {
             const auto encryptedAccount = EncryptStr(account);
-            if (encryptedAccount.empty()) throw std::runtime_error("账号加密失败");
+            if (encryptedAccount.empty()) throw std::runtime_error("账号加密失败：" + GetCredentialError());
             const auto encryptedPassword = EncryptStr(password);
-            if (encryptedPassword.empty()) throw std::runtime_error("密码加密失败");
+            if (encryptedPassword.empty()) throw std::runtime_error("密码加密失败：" + GetCredentialError());
             data["Account"] = encryptedAccount;
             data["Password"] = encryptedPassword;
         });

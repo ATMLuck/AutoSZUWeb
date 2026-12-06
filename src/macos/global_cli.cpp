@@ -75,6 +75,9 @@ GlobalCli::Json GlobalCli::PlatformEntry(std::optional<bool> enabled, Json& stat
                                          const std::function<void()>& save)
 {
     const char* homeValue = std::getenv("HOME");
+    if (const char* root = std::getenv("AUTOSZUWEB_DATA_ROOT"); root && *root)
+        if (const char* testHome = std::getenv("AUTOSZUWEB_CLI_TEST_ENVIRONMENT"); testHome && *testHome)
+            homeValue = testHome;
     if (!homeValue || !*homeValue) throw std::runtime_error("无法确定用户主目录");
     const auto home = fs::u8path(homeValue);
     const auto link = home / ".local" / "bin" / "AutoSZUWeb";
