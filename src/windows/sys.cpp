@@ -12,7 +12,6 @@
 #include <vector>
 
 #include <windows.h>
-#include <shlobj.h>
 #include <shellapi.h>
 #include <dpapi.h>
 #include <wincrypt.h>
@@ -122,7 +121,8 @@ std::string ReadCliPassword()
         password.append(buffer, count);
         if (password.find(L'\3') != std::wstring::npos || password.size() > 4096)
             throw std::runtime_error("密码输入已中止或过长");
-        if (password.back() == L'\n') break;
+        // 禁用 ENABLE_PROCESSED_INPUT 后，按回车可能只返回 CR。
+        if (password.back() == L'\r' || password.back() == L'\n') break;
     }
     password.pop_back();
     if (!password.empty() && password.back() == L'\r') password.pop_back();
@@ -175,6 +175,7 @@ void ApplyAutoStart(bool enabled)
 
 void RemoveAutoStart()
 {
+    if (const char* root = std::getenv("AUTOSZUWEB_DATA_ROOT"); root && *root) return;
     HKEY key = nullptr;
     const LONG openResult = RegOpenKeyExW(HKEY_CURRENT_USER,
         L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run",
@@ -196,10 +197,15 @@ namespace
 {
     // 运行中的 exe 无法直接删除；派生独立 cmd 进程在本进程退出后延迟删除，
     // 派生失败时回退为重启后删除。ping 用于等待（timeout 依赖控制台输入）。
-    void ScheduleDelayedDeletion(const std::wstring& path)
+    bool ScheduleDelayedDeletion(const std::vector<fs::path>& files,
+                                 const std::vector<fs::path>& directories)
     {
-        std::wstring command =
-            L"cmd.exe /c ping -n 3 127.0.0.1 >nul & del /f /q \"" + path + L"\"";
+        std::wstring command = L"cmd.exe /d /v:off /c ping -n 3 127.0.0.1 >nul";
+        for (const auto& file : files)
+            command += L" & del /f /q \"" + file.wstring() + L"\"";
+        // 只移除空目录，保留卸载后新建的文件。
+        for (const auto& directory : directories)
+            command += L" & rd \"" + directory.wstring() + L"\"";
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
         PROCESS_INFORMATION process{};
@@ -208,50 +214,53 @@ namespace
         {
             CloseHandle(process.hProcess);
             CloseHandle(process.hThread);
-            return;
+            return true;
         }
-        MoveFileExW(path.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+        for (const auto& file : files)
+            if (!MoveFileExW(file.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT)) return false;
+        for (const auto& directory : directories)
+            if (!MoveFileExW(directory.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT)) return false;
+        return true;
     }
 }
 
-bool RemovePlatformResidue(std::vector<fs::path>& leftovers, std::string&)
+bool RemovePlatformResidue(std::vector<fs::path>& leftovers, std::string& error)
 {
-    WCHAR appdataPath[MAX_PATH] = {};
-    const bool hasAppdata = SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_APPDATA,
-        nullptr, 0, appdataPath));
-    if (hasAppdata)
+    const auto root = GetUsersFolderPath();
+    const auto running = CliExecutablePath();
+    std::vector<fs::path> files{running};
+    std::vector<fs::path> directories;
+    if (!root.empty())
     {
-        // 早期版本遗留在数据根目录下的旧配置。
-        std::error_code error;
-        fs::remove(fs::path(appdataPath) / "autoWEB.json", error);
-    }
-
-    // 程序本体：正在运行的 exe 由延迟删除接管（本进程退出后生效）。
-    fs::path runningExecutable;
-    WCHAR selfPath[MAX_PATH] = {};
-    if (GetModuleFileNameW(nullptr, selfPath, MAX_PATH) != 0)
-    {
-        runningExecutable = fs::path(selfPath);
-        ScheduleDelayedDeletion(runningExecutable.wstring());
-        leftovers.erase(std::remove(leftovers.begin(), leftovers.end(),
-                          runningExecutable),
-            leftovers.end());
-    }
-
-    // AppData 自启动副本：仍存在且不是运行中的 exe 时（被其他后台实例占用），
-    // 直接删除或安排延迟删除，并保留在 leftovers 中提示用户。
-    if (hasAppdata && !runningExecutable.empty())
-    {
-        const fs::path autostartCopy =
-            fs::path(appdataPath) / "AutoSZUWeb" / "AutoSZUWeb.exe";
-        std::error_code error;
-        if (fs::exists(autostartCopy, error) && autostartCopy != runningExecutable)
+        std::error_code ignored;
+        fs::remove(root / "autoWEB.json", ignored);
+        const auto installation = root / "AutoSZUWeb";
+        const auto bin = installation / "bin";
+        // CLI 卸载期间，主程序和正在等待退出码的启动器都可能占用文件。
+        for (const auto& file : {installation / "AutoSZUWeb.exe", bin / "AutoSZUWeb.exe"})
+            if (file != running && fs::is_regular_file(file, ignored)) files.push_back(file);
+        for (const auto& directory : {bin, installation})
         {
-            fs::remove(autostartCopy, error);
-            if (error || fs::exists(autostartCopy, error))
-                ScheduleDelayedDeletion(autostartCopy.wstring());
+            if (!fs::is_directory(directory, ignored)) continue;
+            bool managed = true;
+            for (const auto& entry : fs::directory_iterator(directory))
+            {
+                if (std::find(files.begin(), files.end(), entry.path()) == files.end() &&
+                    std::find(directories.begin(), directories.end(), entry.path()) == directories.end())
+                    managed = false;
+            }
+            if (managed) directories.push_back(directory);
         }
     }
+    if (!ScheduleDelayedDeletion(files, directories))
+    {
+        error = "无法安排程序退出后删除，请关闭程序并手动清理安装目录";
+        return false;
+    }
+    for (const auto& file : files)
+        leftovers.erase(std::remove(leftovers.begin(), leftovers.end(), file), leftovers.end());
+    for (const auto& directory : directories)
+        leftovers.erase(std::remove(leftovers.begin(), leftovers.end(), directory), leftovers.end());
     return true;
 }
 

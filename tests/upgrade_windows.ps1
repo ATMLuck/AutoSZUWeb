@@ -10,6 +10,8 @@ $data = Join-Path $work profile
 $app = Join-Path $data AutoSZUWeb
 $updates = Join-Path $app updates
 $installed = Join-Path $app AutoSZUWeb.exe
+$launcher = Join-Path $app 'bin\AutoSZUWeb.exe'
+$env:AUTOSZUWEB_CLI_TEST_ENVIRONMENT = 'Software\AutoSZUWeb-UpgradeTests-' + [guid]::NewGuid()
 $key = Join-Path $work fixture.pem
 $env:AUTOSZUWEB_DATA_ROOT = $data
 $env:AUTOSZUWEB_DESKTOP_ROOT = Join-Path $work desktop
@@ -87,6 +89,8 @@ try {
     if (!$launch.WaitForExit(10000) -or $launch.ExitCode) { throw "Bootstrap failed" }
     Wait-Until { (Get-Item $installed).VersionInfo.FileVersion -eq "$current" -and
         (Get-Process -Name AutoSZUWeb -ErrorAction SilentlyContinue | Where-Object Path -eq $installed) }
+    Wait-Until { Test-Path -LiteralPath $launcher }
+    $launcherHash = (Get-FileHash $launcher).Hash
     Write-Host "PASS legacy installation upgraded to $current"
     Copy-Item $first (Join-Path $updates helper.exe)
     # Exercise the production helper with locally signed staged bytes. The old resident
@@ -106,6 +110,7 @@ try {
     g++ $stub (Join-Path $build ico.o) -static -o $reject
     Handoff $reject
     if ((Get-FileHash $installed).Hash -ne (Get-FileHash $first).Hash -or
+        (Get-FileHash $launcher).Hash -ne $launcherHash -or
         [IO.File]::ReadAllText((Join-Path $updates failed)) -ne "v$next") { throw "Rollback failed" }
     Write-Host 'PASS failed trial restored and restarted the original executable'
     Remove-Item -LiteralPath (Join-Path $updates failed)
@@ -165,6 +170,12 @@ try {
     $latestRequests = @(Get-Content $requestLog | Where-Object { $_ -like '*/releases/latest' })
     if ($latestRequests.Count -ne 1) { throw 'Expected one Release metadata request for the startup' }
     Write-Host "PASS automatic signed $current -> $next with original encrypted settings"
+    $expectedLauncher = (Get-FileHash (Join-Path $build AutoSZUWebLauncher.exe)).Hash
+    Wait-Until { (Get-FileHash $launcher).Hash -eq $expectedLauncher }
+    # The offline fixture delays the legacy authentication response. PowerShell must wait.
+    & $launcher '00000000' 'fixture only'
+    if ($LASTEXITCODE -ne 0) { throw 'Launcher failed to return the authentication exit code' }
+    Write-Host 'PASS launcher completed one-shot authentication'
     python (Join-Path $repo 'tests/cli_integration.py') $candidate
     if ($LASTEXITCODE) { throw 'CLI integration failed' }
 } catch {
@@ -173,6 +184,7 @@ try {
     throw
 } finally {
     Stop-Fixture
+    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($env:AUTOSZUWEB_CLI_TEST_ENVIRONMENT, $false)
     $resolved = [IO.Path]::GetFullPath($work)
     if ([IO.Path]::GetDirectoryName($resolved).TrimEnd('\') -eq $tempRoot.TrimEnd('\') -and
         [IO.Path]::GetFileName($resolved) -match '^AutoSZUWeb-upgrade-[a-f0-9-]{36}$') {

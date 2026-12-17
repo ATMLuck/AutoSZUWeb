@@ -21,7 +21,7 @@ AutoSZUWeb 是深圳大学校园网自动认证客户端。配置账号后，程
 
 按程序提示打开桌面的 `userdata.txt`，第一行填写校园卡号，第二行填写统一身份认证密码。保存后再次启动，程序加密保存凭据，再移除这个明文文件。macOS 首次访问桌面时可能请求权限。
 
-也可直接从终端配置并启动。全局命令入口生效前，可在 PowerShell 中用 `.\AutoSZUWeb.exe` 调用已下载的程序，或在 macOS 用 `/Applications/AutoSZUWeb.app/Contents/MacOS/AutoSZUWeb` 调用。
+也可从终端配置并启动。Windows 先双击一次下载的 EXE，重开终端后运行下列命令。全局入口生效前，可在 PowerShell 中用 `& "$env:APPDATA\AutoSZUWeb\bin\AutoSZUWeb.exe"` 代替 `AutoSZUWeb`，在 macOS 用 `/Applications/AutoSZUWeb.app/Contents/MacOS/AutoSZUWeb` 调用。
 
 ```text
 AutoSZUWeb --cli config set-credentials --account 校园卡号
@@ -31,7 +31,11 @@ AutoSZUWeb status
 
 ## 命令行
 
-首次正常启动会默认为当前用户登记 `AutoSZUWeb`。Windows 将安装目录加入用户 Path，macOS 在 `~/.local/bin` 安装命令入口并为受支持的登录 shell 配置 PATH。重开终端后即可从任意目录调用。入口异常时可通过程序完整路径运行 `--cli path status`。
+首次正常启动会默认为当前用户登记 `AutoSZUWeb`。Windows 从单文件 EXE 释放控制台启动器，将 `%APPDATA%\AutoSZUWeb\bin` 加入用户 Path。通过全局命令执行带参数的操作时，PowerShell 会等输出完成后再显示提示符，并通过 `$LASTEXITCODE` 返回退出码。直接运行下载的 GUI 主程序时，提示符可能提前出现。
+
+macOS 在 `~/.local/bin` 安装命令入口并为受支持的登录 shell 配置 PATH。重开终端后即可从任意目录调用。入口异常时可通过程序完整路径运行 `--cli path status`。
+
+Windows 和 macOS 在终端直接运行 `AutoSZUWeb` 时，程序会在后台启动并立即交还终端。首次使用时会显示配置提示。脚本需要等到常驻实例就绪时，请使用 `AutoSZUWeb --cli resident start`，也可用 `AutoSZUWeb status` 查看 `ready`。
 
 以下命令使用 `AutoSZUWeb --cli` 前缀。常用的 `status` 也可直接写成 `AutoSZUWeb status`。
 

@@ -128,6 +128,8 @@ AutoSZUWeb/
 │   │   ├── credential_crypto.h  # 内部共享：Base64 + AES-256-GCM + 错误状态
 │   │   └── credential_crypto.cpp
 │   ├── windows/                 # Win32：DPAPI、注册表、MessageBox、延迟删除…
+│   │   ├── cli_launcher.cpp     # 控制台入口、标准句柄传递与退出码转发
+│   │   └── global_cli.cpp       # 释放内嵌启动器、管理用户 Path
 │   ├── macos/                   # Cocoa/Security：NSPanel、钥匙串、LaunchAgent…
 │   ├── posix/                   # macOS/Linux 共用：BSD socket 探测、flock
 │   └── linux/                   # 测试桩：stdout UI、固定测试密钥
@@ -152,6 +154,7 @@ AutoSZUWeb/
 |---|---|---|
 | `AutoSZUWebCore` | 全部 | 静态库：纯逻辑模块 + 平台钩子实现。链接 `OpenSSL::Crypto`；找到 `nlohmann_json` 配置包时以 PUBLIC 链接（MSYS2 无配置包，头文件在编译器默认包含路径）。Windows 另链 `ws2_32 crypt32 bcrypt shell32`；macOS 另链 `Security`、`Cocoa` 框架 |
 | `AutoSZUWeb` | 仅 WIN32 / APPLE | 可执行程序。Windows：windres 编译图标资源、`-static -mwindows`（静态单文件、GUI 子系统）、链接 `lib/` 下 curl 全家桶；macOS：`MACOSX_BUNDLE`（`Info.plist.in` 模板，`LSUIElement=true`、最低 11.0） |
+| `AutoSZUWebLauncher` | Windows | 使用 `-static -mconsole` 构建。windres 将启动器作为 `CLI_LAUNCHER` RCDATA 资源嵌入主程序，Windows 只分发主程序 EXE。 |
 | `AutoSZUWebTests` | 全部 | 链接 Core 的测试程序 |
 | `AutoSZUWebMacUITests` | 仅 APPLE | `src/macos/ui.mm` 的 NSPanel 冒烟测试 |
 
@@ -180,6 +183,7 @@ Cli::Parse(args)                 # 纯函数，无副作用
         ├─ OneShotAuth  → RunOneShotAuth：Login 一次，控制台/弹窗输出结果    → exit 0/1
         ├─ SetAutoAuth  → RunSetAutoAuth：写 AutoAuth + 探测常驻实例         → exit 0/1
         └─ NormalStartup
+              ├─ macOS 终端无参数启动 → 创建独立会话，交还终端
               ├─ GetConfigPath()（确保数据目录存在；Windows 含旧配置迁移）
               ├─ SingleInstanceGuard 守卫（非主实例 → 静默 exit 0）
               └─ setting.json 存在？
@@ -194,6 +198,12 @@ Cli::Parse(args)                 # 纯函数，无副作用
 - **常驻探测**通过 `Runtime::ProbeInstance` 查看现存锁状态，避免查询创建锁文件。常驻实例以本次启动的唯一令牌发布就绪状态，并识别匹配令牌的停止请求。
 
 新命令由 Core 中的 `Cli::Parse` 解析，应用目标的 `Commands::Run` 负责执行与终端输出。只读命令使用 `GetDataDirectory` 和 `GetConfigLocation` 定位文件。配置写入经 `Config::Modify` 加锁、保留已有字段并原子替换。全局 CLI 的偏好和登记项归属独立保存在 `global-cli.json`，安装副本的正常启动按该偏好登记用户 Path 或 macOS 命令链接。
+
+Windows 在正常启动、显式启用入口及升级试运行确认后检查 `bin\AutoSZUWeb.exe`。启用状态下，`GlobalCli::PlatformEntry` 按资源字节比对启动器，缺失或内容变化时原子写入。旧版登记的安装根目录迁移到 `bin`，关闭入口时只移除可确认由程序登记的项。
+
+控制台启动器通过自身路径定位上一级的 GUI 主程序，用 `CreateProcessW` 传入原始 UTF-16 命令行。带参数时继承标准句柄，等待主程序退出并返回其退出码。无参数时启动常驻程序后立即返回。双击、开机自启和更新程序仍使用安装根目录的 GUI 主程序。
+
+macOS 在获取维护锁前识别无参数的终端调用和全局命令入口。`Resident::LaunchFromTerminal` 使用 `posix_spawn` 创建独立会话，把三个标准流重定向到 `/dev/null`，交接完成即返回。子进程从应用包内的实际路径无参数启动，沿用首次配置、单实例和启动检查流程。Finder 和 LaunchAgent 直接管理应用进程。`--cli resident start` 使用 `--resident-start` 启动已配置的实例，并等待就绪信号。
 
 ### 4.2 首次配置（ConfigureNewUser）
 
@@ -600,7 +610,7 @@ AES-256-GCM 基于 OpenSSL EVP；密钥长度恒为 32 字节（`kAesKeySize`）
 | 网络 | Winsock（`src/windows/network.cpp`） | BSD socket（`src/posix/network.cpp`） | 同 macOS（posix 共用） |
 | 单实例 | 命名互斥体 | `flock` 锁文件 | 同 macOS（posix 共用） |
 | argv 编码 | ANSI → 需宽字符 API 转 UTF-8 | 原生 UTF-8 | 原生 UTF-8 |
-| CLI 控制台 | 句柄检测 + `AttachConsole` | 恒可用 | 恒可用 |
+| CLI 控制台 | Console 启动器等待命令完成，GUI 主程序处理继承的句柄和 `AttachConsole` | 恒可用 | 恒可用 |
 | 卸载善后 | 延迟自删运行中 exe（ping+del / 重启删除） | `launchctl bootout` + 钥匙串 + `.app` 删除 | 无 |
 | 旧配置迁移 | `autoWEB.json` → `setting.json` | 无 | 无 |
 
@@ -647,6 +657,10 @@ build.bat                        # 或手动 cmake -DAUTOSZUWEB_BUILD_TESTS=ON +
 ```
 
 `tests/mac_ui_test.mm`（目标 `AutoSZUWebMacUITests`）为 macOS NSPanel 的冒烟测试，15 秒超时。
+
+Windows 的 `tests/upgrade_windows.ps1` 使用离线认证夹具和临时签名密钥演练升级、回滚与启动器交接。`tests/cli_integration.py` 通过 `AUTOSZUWEB_CLI_TEST_ENVIRONMENT` 将用户 Path 操作重定向到一次性注册表项，验证 PowerShell 输出顺序、退出码、旧入口迁移及损坏修复。
+
+两平台的升级演练都会运行 `tests/cli_integration.py`，用 PowerShell 或 zsh 验证无参数启动后 shell 能立即执行下一条命令、输出管道关闭、重复启动只保留一个实例、每次常驻只查询一次更新且可正常停止。macOS 还用伪终端和维护锁验证后台初始化受阻时终端仍可返回，并在 `tests/upgrade_macos.py` 中检查首次配置和受管理进程的生命周期。
 
 ## 10. 持续集成（CI）
 

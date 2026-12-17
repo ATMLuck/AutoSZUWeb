@@ -1,10 +1,12 @@
 #include "../global_cli.h"
+#include "config.h"
 #include "file_path.h"
 
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <windows.h>
 #include <cstdlib>
+#include <fstream>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -57,6 +59,7 @@ namespace
     std::vector<std::wstring> Entries(const std::wstring& value)
     {
         std::vector<std::wstring> entries;
+        if (value.empty()) return entries;
         size_t start = 0;
         for (;;)
         {
@@ -88,54 +91,97 @@ namespace
     {
         return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_EQUAL;
     }
+
+    void InstallLauncher(const fs::path& target)
+    {
+        const auto resource = FindResourceW(nullptr, L"CLI_LAUNCHER", MAKEINTRESOURCEW(10));
+        if (!resource) throw std::runtime_error("缺少内嵌终端启动器");
+        const auto size = SizeofResource(nullptr, resource);
+        const auto data = static_cast<const char*>(LockResource(LoadResource(nullptr, resource)));
+        if (!size || !data) throw std::runtime_error("无法读取内嵌终端启动器");
+
+        // 运行中的启动器可能正等待本次命令结束，内容相同时无需替换。
+        if (fs::is_regular_file(target) && fs::file_size(target) == size)
+        {
+            std::string current(size, '\0');
+            std::ifstream input(target, std::ios::binary);
+            if (input.read(current.data(), size) && std::equal(current.begin(), current.end(), data))
+                return;
+        }
+        fs::create_directories(target.parent_path());
+        Config::WriteAtomic(target, std::string(data, size));
+    }
+
+    void UpdatePath(UserEnvironment& environment, const fs::path& directory, bool enable,
+                    GlobalCli::Json& state, const std::function<void()>& save)
+    {
+        const auto legacy = directory.parent_path();
+        const auto owned = state.value("path_entry", std::string{});
+        auto entries = Entries(environment.value);
+        const auto registered = std::any_of(entries.begin(), entries.end(),
+            [&](const auto& entry) { return Same(Expanded(entry), directory); });
+        if (enable && !registered)
+        {
+            if (directory.wstring().find(L';') != std::wstring::npos)
+                throw std::runtime_error("安装路径包含分号");
+            // 先记下两项的归属，注册表写入中断后可重试迁移或关闭入口。
+            if (owned == legacy.u8string()) state["migrating_path"] = true;
+            if (owned.empty() || !environment.exists) state["path_previously_missing"] = !environment.exists;
+            state["path_entry"] = directory.u8string();
+            save();
+            const auto before = std::find_if(entries.begin(), entries.end(),
+                [&](const auto& entry) { return Same(Expanded(entry), legacy); });
+            entries.insert(before, directory.wstring());
+        }
+        const auto eraseOwned = [&](const fs::path& path) {
+            const auto& entry = path.native();
+            if (std::count(entries.begin(), entries.end(), entry) == 1)
+                entries.erase(std::find(entries.begin(), entries.end(), entry));
+        };
+        if (owned == legacy.u8string() || state.value("migrating_path", false)) eraseOwned(legacy);
+        if (!enable && owned == directory.u8string()) eraseOwned(directory);
+
+        std::wstring value;
+        for (size_t i = 0; i < entries.size(); ++i)
+        {
+            if (i) value += L';';
+            value += entries[i];
+        }
+        if (value != environment.value)
+        {
+            environment.value = value;
+            environment.Write(entries.empty() && state.value("path_previously_missing", false));
+        }
+        const bool migrated = state.erase("migrating_path") != 0;
+        if ((!enable || (registered && owned == legacy.u8string())) && !owned.empty())
+        {
+            state.erase("path_entry");
+            state.erase("path_previously_missing");
+            save();
+        }
+        else if (migrated) save();
+    }
 }
 
 GlobalCli::Json GlobalCli::PlatformEntry(std::optional<bool> enabled, Json& state,
                                          const std::function<void()>& save)
 {
-    const auto directory = GetDataDirectory();
+    const auto root = GetDataDirectory();
+    const auto directory = root / "bin";
     const auto target = directory / "AutoSZUWeb.exe";
-    auto owned = state.value("path_entry", std::string{});
-    if (enabled && *enabled && !fs::is_regular_file(target))
-        throw std::runtime_error("请先完成正常安装再登记终端入口");
+    if (enabled.value_or(false))
+    {
+        if (!fs::is_regular_file(root / "AutoSZUWeb.exe"))
+            throw std::runtime_error("请先完成正常安装再登记终端入口");
+        InstallLauncher(target);
+    }
     UserEnvironment environment;
-    environment.Open(enabled && (*enabled || !owned.empty()));
-    const auto registered = [&] {
-        for (const auto& entry : Entries(environment.value))
-            if (Same(Expanded(entry), directory)) return true;
-        return false;
-    };
-    if (enabled && *enabled && !registered())
-    {
-        const auto entry = directory.wstring();
-        if (entry.find(L';') != entry.npos) throw std::runtime_error("安装路径包含分号");
-        state["path_entry"] = directory.u8string();
-        state["path_previously_missing"] = !environment.exists;
-        save();
-        if (!environment.value.empty()) environment.value += L';';
-        environment.value += entry;
-        environment.Write();
-    }
-    else if (enabled && !*enabled && !owned.empty())
-    {
-        auto entries = Entries(environment.value);
-        const auto entry = fs::u8path(owned).wstring();
-        const auto count = std::count(entries.begin(), entries.end(), entry);
-        if (count == 1)
-        {
-            entries.erase(std::find(entries.begin(), entries.end(), entry));
-            environment.value.clear();
-            for (size_t i = 0; i < entries.size(); ++i)
-            {
-                if (i) environment.value += L';';
-                environment.value += entries[i];
-            }
-            environment.Write(entries.empty() && state.value("path_previously_missing", false));
-        }
-        state.erase("path_entry");
-        state.erase("path_previously_missing");
-        save();
-    }
+    const bool edit = enabled && (*enabled || state.contains("path_entry"));
+    environment.Open(edit);
+    if (edit) UpdatePath(environment, directory, *enabled, state, save);
+    const auto entries = Entries(environment.value);
+    const bool registered = std::any_of(entries.begin(), entries.end(),
+        [&](const auto& entry) { return Same(Expanded(entry), directory); });
     const DWORD size = GetEnvironmentVariableW(L"PATH", nullptr, 0);
     std::wstring current(size, L'\0');
     if (size)
@@ -152,8 +198,9 @@ GlobalCli::Json GlobalCli::PlatformEntry(std::optional<bool> enabled, Json& stat
         std::error_code ignored;
         if (fs::is_regular_file(candidate, ignored)) { resolved = candidate; break; }
     }
-    return {{"target", target.u8string()}, {"registered", registered()},
+    return {{"target", target.u8string()}, {"registered", registered},
             {"visible", Same(resolved, target)}, {"resolved", resolved.u8string()},
-            {"hint", resolved.empty() ? "请从已刷新用户环境的父进程重新打开终端" :
+            {"hint", registered && !fs::is_regular_file(target) ? "启动器缺失，请重新启用终端入口" :
+                resolved.empty() || Same(resolved, root / "AutoSZUWeb.exe") ? "请从已刷新用户环境的父进程重新打开终端" :
                 Same(resolved, target) ? "" : "PATH 中的同名程序优先，请检查命令解析顺序"}};
 }

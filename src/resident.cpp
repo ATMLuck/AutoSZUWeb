@@ -14,9 +14,11 @@
 #else
 #include <cerrno>
 #include <fcntl.h>
+#include <spawn.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <unistd.h>
+
+extern char** environ;
 #endif
 
 namespace fs = std::filesystem;
@@ -55,10 +57,10 @@ namespace
         return false;
     }
 
+#ifdef _WIN32
     void Launch()
     {
         const auto exe = CliExecutablePath();
-#ifdef _WIN32
         std::wstring command = L"\"" + exe.wstring() + L"\" --resident-start";
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
@@ -68,30 +70,40 @@ namespace
             throw std::system_error(GetLastError(), std::system_category());
         CloseHandle(child.hThread);
         CloseHandle(child.hProcess);
-#else
-        const auto child = fork();
-        if (child < 0) throw std::system_error(errno, std::generic_category());
-        if (child == 0)
-        {
-            if (setsid() < 0) _exit(1);
-            const auto worker = fork();
-            if (worker < 0) _exit(1);
-            if (worker > 0) _exit(0);
-            const int stream = open("/dev/null", O_RDWR);
-            if (stream < 0) _exit(1);
-            for (int fd = 0; fd < 3; ++fd)
-                if (dup2(stream, fd) < 0) _exit(1);
-            if (stream > 2) close(stream);
-            execl(exe.c_str(), exe.c_str(), "--resident-start", static_cast<char*>(nullptr));
-            _exit(1);
-        }
-        int status = 0;
-        pid_t waited;
-        do { waited = waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);
-        if (waited != child || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
-            throw std::runtime_error("无法启动后台进程");
-#endif
     }
+#else
+    enum class Startup { Normal, Explicit };
+
+    void Launch(Startup startup = Startup::Explicit)
+    {
+        auto executable = CliExecutablePath().string();
+        char option[] = "--resident-start";
+        char* args[] = {executable.data(), startup == Startup::Explicit ? option : nullptr, nullptr};
+        posix_spawnattr_t attributes;
+        int error = posix_spawnattr_init(&attributes);
+        if (error) throw std::system_error(error, std::generic_category());
+
+        posix_spawn_file_actions_t actions;
+        error = posix_spawn_file_actions_init(&actions);
+        if (!error)
+        {
+            // 新会话与终端分离，关闭继承的管道，避免 shell 在父进程退出后继续等待 EOF。
+            short flags = POSIX_SPAWN_SETSID;
+#ifdef POSIX_SPAWN_CLOEXEC_DEFAULT
+            flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
+#endif
+            error = posix_spawnattr_setflags(&attributes, flags);
+            for (int fd = STDIN_FILENO; !error && fd <= STDERR_FILENO; ++fd)
+                error = posix_spawn_file_actions_addopen(&actions, fd, "/dev/null", O_RDWR, 0);
+            pid_t child;
+            if (!error)
+                error = posix_spawn(&child, executable.c_str(), &actions, &attributes, args, environ);
+            posix_spawn_file_actions_destroy(&actions);
+        }
+        posix_spawnattr_destroy(&attributes);
+        if (error) throw std::system_error(error, std::generic_category(), "无法启动后台进程");
+    }
+#endif
 }
 
 namespace Resident
@@ -114,6 +126,21 @@ namespace Resident
     {
         if (Running() == false) fs::remove(Directory() / "ready");
     }
+
+#ifndef _WIN32
+    bool LaunchFromTerminal(const char* invocation)
+    {
+        // shell 可用命令名或符号链接启动，即使三个标准流都被重定向。
+        // Finder、LaunchAgent 和已脱离终端的子进程直接运行应用内的可执行文件。
+        const auto path = fs::u8path(invocation);
+        std::error_code error;
+        const bool terminal = isatty(STDIN_FILENO) || isatty(STDOUT_FILENO) || isatty(STDERR_FILENO);
+        const bool command = !path.has_parent_path() || fs::is_symlink(path, error);
+        if (!terminal && !command) return false;
+        if (!Running().value_or(false)) Launch(Startup::Normal);
+        return true;
+    }
+#endif
 
     void Start()
     {

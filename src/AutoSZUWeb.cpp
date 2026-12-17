@@ -120,6 +120,12 @@ namespace
         return ok ? 0 : 1;
     }
 
+    void RefreshGlobalCli()
+    {
+        try { GlobalCli::SetEnabled(std::nullopt); }
+        catch (const std::exception& error) { Update::Log(error.what()); }
+    }
+
     void RunMainLoop()
     {
         const fs::path loginPath = GetConfigLocation();
@@ -133,6 +139,7 @@ namespace
         if (updateTrial)
         {
             Update::ConfirmStartup();
+            RefreshGlobalCli();
             FirstBoot = false;
         }
 #endif
@@ -265,6 +272,10 @@ int main(int argc, char* argv[]) try
     if (parsed.action == Cli::Action::SetAutoAuth)
         return RunSetAutoAuth(parsed.autoAuthEnabled);
 
+#ifndef _WIN32
+    if (args.empty() && Resident::LaunchFromTerminal(argv[0])) return 0;
+#endif
+
     const fs::path configPath = GetConfigPath();
     if (configPath.empty())
         ExitWithMessage("无法确定配置文件路径。");
@@ -283,11 +294,7 @@ int main(int argc, char* argv[]) try
     Runtime::SingleInstanceGuard instanceGuard(
         configPath.parent_path() / "AutoSZUWeb.instance.lock");
     if (!instanceGuard.IsPrimary()) return 0;
-    if (!updateTrial)
-    {
-        try { GlobalCli::SetEnabled(std::nullopt); }
-        catch (const std::exception& error) { Update::Log(error.what()); }
-    }
+    if (!updateTrial) RefreshGlobalCli();
     maintenance.reset();
     if (explicitResident) FirstBoot = false;
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(AutoSZUWeb VERSION 1.5.1 LANGUAGES CXX)
+project(AutoSZUWeb VERSION 1.5.2 LANGUAGES CXX)
 
 set(AUTOSZUWEB_UPDATE_KEY "$ENV{AUTOSZUWEB_UPDATE_KEY}" CACHE STRING "Ed25519 release public key, 64 hexadecimal characters")
 if(AUTOSZUWEB_UPDATE_KEY)
@@ -104,20 +104,29 @@ else()
 endif()
 
 if(WIN32 OR APPLE)
-    if(WIN32 AND MINGW)
-        configure_file(res/ico.rc.in generated/ico.rc @ONLY)
-        set(ICO_RC  "${CMAKE_CURRENT_BINARY_DIR}/generated/ico.rc")
+    if(WIN32)
+        add_executable(AutoSZUWebLauncher src/windows/cli_launcher.cpp)
+        if(MINGW)
+            target_link_options(AutoSZUWebLauncher PRIVATE -static -mconsole -s)
+        endif()
         set(ICO_ICO "${CMAKE_CURRENT_SOURCE_DIR}/ico/ynz[256x256].ico")
+        set(ICO_RC "${CMAKE_CURRENT_BINARY_DIR}/generated/ico-$<CONFIG>.rc")
+        configure_file(res/ico.rc.in generated/ico.rc @ONLY)
+        file(GENERATE OUTPUT "${ICO_RC}" INPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/ico.rc")
+    endif()
+    if(WIN32 AND MINGW)
         set(ICO_OBJ "${CMAKE_CURRENT_BINARY_DIR}/ico.o")
         add_custom_command(
             OUTPUT "${ICO_OBJ}"
             COMMAND windres "${ICO_RC}" -o "${ICO_OBJ}"
-            DEPENDS "${ICO_RC}" "${ICO_ICO}"
+            DEPENDS "${ICO_RC}" "${ICO_ICO}" AutoSZUWebLauncher
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-            COMMENT "Compiling Windows icon resource"
+            COMMENT "Embedding Windows icon, version and console launcher"
             VERBATIM
         )
         list(APPEND AUTOSZUWEB_APP_SOURCES "${ICO_OBJ}")
+    elseif(WIN32)
+        list(APPEND AUTOSZUWEB_APP_SOURCES "${ICO_RC}")
     endif()
 
     if(APPLE)
@@ -132,6 +141,7 @@ if(WIN32 OR APPLE)
     target_link_libraries(AutoSZUWeb PRIVATE AutoSZUWebCore)
 
     if(WIN32)
+        add_dependencies(AutoSZUWeb AutoSZUWebLauncher)
         target_sources(AutoSZUWeb PRIVATE
             src/windows/update.cpp src/windows/update_http.cpp src/windows/global_cli.cpp)
         target_link_libraries(AutoSZUWeb PRIVATE version winhttp)

@@ -92,7 +92,9 @@ def verify(root):
         requests.unlink(missing_ok=True)
         notice_log.unlink(missing_ok=True)
         set_release(initial_tag)
-        process = subprocess.Popen([app / BIN], env=env)
+        # As with a LaunchAgent, the supervisor tracks the executable itself.
+        process = subprocess.Popen([app / BIN], env=env, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             wait_until(requests.exists, process)
             if expected_notice:
@@ -117,6 +119,22 @@ def verify(root):
     verify_startup(newer, True)
     print("PASS macOS checks once per startup and renders a manual-update reminder without fetching assets")
     set_release("v" + version)
+    # A terminal launch without credentials must still run the normal first-use flow.
+    desktop = root / "desktop"
+    first_env = {**env, "AUTOSZUWEB_DATA_ROOT": str(root / "new-user"),
+                 "AUTOSZUWEB_DESKTOP_ROOT": str(desktop)}
+    master, slave = os.openpty()
+    try:
+        subprocess.run([app / BIN], env=first_env, stdin=slave, capture_output=True, check=True, timeout=4)
+    finally:
+        os.close(slave)
+        os.close(master)
+    deadline = time.monotonic() + 10
+    while not (desktop / "userdata.txt").is_file():
+        if time.monotonic() >= deadline:
+            raise TimeoutError("First-use template missing after terminal launch")
+        time.sleep(0.1)
+    print("PASS terminal startup preserves first-use configuration")
     subprocess.run([sys.executable, REPO / "tests/cli_integration.py", app / BIN], env=env, check=True)
 
 

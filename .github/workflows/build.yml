@@ -36,7 +36,7 @@ jobs:
       - name: Test
         shell: msys2 {0}
         run: ctest --test-dir build-ci --output-on-failure
-      - name: Rehearse signed update and rollback in an isolated profile
+      - name: Verify signed updates, rollback and PowerShell background startup
         shell: pwsh
         run: |
           $bin = (msys2 -c 'cygpath -w /ucrt64/bin').Trim()
@@ -89,7 +89,7 @@ jobs:
           AUTOSZUWEB_LAUNCH_AGENT_DIR: ${{ runner.temp }}/LaunchAgents
           AUTOSZUWEB_KEYCHAIN_SERVICE: com.autoszuweb.AutoSZUWeb.ci.${{ github.run_id }}.${{ github.run_attempt }}.${{ matrix.arch }}
         run: ctest --test-dir build-ci --output-on-failure
-      - name: Verify macOS checks once and reminds users to update manually
+      - name: Verify macOS update reminders, zsh and terminal background startup
         timeout-minutes: 8
         run: python3 tests/upgrade_macos.py
       - name: Verify and remove test keychain

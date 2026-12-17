@@ -119,7 +119,18 @@ brew install dylibbundler
 
 ### 4.2 命令行用法
 
-首次正常启动后，Windows 将 `%APPDATA%\AutoSZUWeb` 加入用户 Path，macOS 在 `~/.local/bin` 安装指向应用的命令入口，并为受支持的登录 shell 配置搜索路径。重新打开终端后可在任意目录执行 `AutoSZUWeb status`。若终端仍找不到命令，用程序完整路径执行 `--cli path status` 查看原因。
+首次正常启动后，Windows 将单文件 EXE 内嵌的控制台启动器安装到 `%APPDATA%\AutoSZUWeb\bin\AutoSZUWeb.exe`，并将 `bin` 目录加入用户 Path。升级时会迁移程序曾登记的旧目录，保留用户手动添加的路径和已关闭的全局入口设置。macOS 在 `~/.local/bin` 安装指向应用的命令入口，并为受支持的登录 shell 配置搜索路径。
+
+关闭并重新打开终端后，两平台都可直接运行 `AutoSZUWeb`。无参数启动会立即交还终端，首次配置或常驻初始化在后台继续。重复运行时只保留一个常驻实例。需要确认启动结果时，执行 `AutoSZUWeb status` 查看 `running` 和 `ready`。需要等待实例就绪的脚本可使用 `AutoSZUWeb --cli resident start`。
+
+在 PowerShell 中执行 `(Get-Command AutoSZUWeb).Source` 可检查当前命令是否指向 `bin` 下的启动器。带参数时，启动器会等命令完成并将退出码传给 `$LASTEXITCODE`。
+
+如需在旧终端中查询或恢复入口，可直接指定路径。启动器缺失时，用安装目录中的主程序重新生成。
+
+```powershell
+& "$env:APPDATA\AutoSZUWeb\bin\AutoSZUWeb.exe" --cli path status
+& "$env:APPDATA\AutoSZUWeb\AutoSZUWeb.exe" --cli path enable | Out-Host
+```
 
 下列命令使用 `AutoSZUWeb --cli` 前缀。
 
@@ -138,7 +149,7 @@ brew install dylibbundler
 
 | 命令 | 作用 | 退出码 |
 |---|---|---|
-| `AutoSZUWeb` | 后台常驻模式（默认） | 0 |
+| `AutoSZUWeb` | 交接后台启动后立即返回 | 交接成功 0，启动失败 1 |
 | `AutoSZUWeb 卡号 密码` | 手动认证一次后退出。不写配置、不注册自启动、不影响后台实例 | 成功 0 / 失败 1 |
 | `AutoSZUWeb --auto true`（或 `false`） | 开启/关闭后台自动认证，写入 `setting.json` 的 `AutoAuth` 字段；运行中的实例约 10 秒内生效 | 成功 0 / 失败 1 |
 | `AutoSZUWeb --uninstall` | 从本机完全卸载，见[第 6 节](#6-卸载) | 完成 0 / 有残留 1 |
@@ -148,10 +159,9 @@ brew install dylibbundler
 **Windows**（cmd / PowerShell / Git Bash 均可）：
 
 ```powershell
-.\AutoSZUWeb.exe 卡号 密码
-.\AutoSZUWeb.exe --auto false
-.\AutoSZUWeb.exe --uninstall
-.\AutoSZUWeb.exe --help
+AutoSZUWeb --cli auth --saved
+AutoSZUWeb --auto false
+AutoSZUWeb --help
 ```
 
 **macOS**：
@@ -165,7 +175,7 @@ brew install dylibbundler
 
 - `--auto` 的 `true` / `false` 不区分大小写；该命令跳过单实例守卫，可与运行中的常驻实例并存；
 - `--auto` 要求已完成首次配置（`setting.json` 存在且格式正确），否则提示“尚未完成首次配置”并返回 1；
-- Windows 版为 GUI 子系统程序：在终端中运行时会自动附加到控制台输出结果；若无控制台（如通过资源管理器以参数方式启动），结果改为弹窗显示。`--help` 与用法错误在无控制台时没有可见输出，请在终端中使用命令行功能；
+- 直接用 `.\AutoSZUWeb.exe` 调用下载的 GUI 主程序时，PowerShell 可能提前显示提示符。需要等待结果或读取退出码时，请使用全局命令或 `bin` 下的启动器。
 - 手动认证的密码以明文出现在命令行中，会留在 Shell 历史与进程列表里，仅建议在本人操作的机器上临时使用（详见[第 7 节](#7-常见问题)）。
 
 ### 4.3 配置文件说明
@@ -249,7 +259,7 @@ build.bat
    - **开机自启动注册**：Windows 的 Run 注册表值 / macOS 的 LaunchAgent plist；
    - **共享数据**：数据目录（`setting.json`、`logs\`、实例锁文件、自启动副本 exe）与桌面 `userdata.txt`；
    - **平台痕迹与程序本体**：
-     - Windows：删除早期版本遗留的 `%APPDATA%\autoWEB.json`、AppData 自启动副本，以及正在运行的 exe 本体——运行中的文件在本程序退出后由系统延迟删除（失败时安排重启后删除）；
+     - Windows 会移除程序登记的 Path 项、控制台启动器、主程序和早期版本的 `%APPDATA%\autoWEB.json`。仍在运行的主程序和启动器退出后延迟删除。
      - macOS：卸载 LaunchAgent 任务（终止 launchd 拉起的后台实例）、删除钥匙串中的凭据密钥、删除 `.app` 包本体；
 3. 报告结果：全部删除完成退出码 0；仍有残留时退出码 1，并列出未删除项（提示结束 AutoSZUWeb 进程或重启后手动删除）。
 
