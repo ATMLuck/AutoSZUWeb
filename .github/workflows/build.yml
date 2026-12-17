@@ -64,7 +64,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
-        run: brew install cmake ninja curl openssl@3 nlohmann-json dylibbundler
+        run: |
+          # Intel 镜像已有的工具和库可直接使用，避免 Homebrew 从源码升级整条依赖链。
+          installed=""
+          if [[ "${{ matrix.arch }}" == "x86_64" ]]; then
+            installed="$(brew list --formula -1)"
+          fi
+          packages=()
+          for package in cmake ninja curl openssl@3 nlohmann-json dylibbundler; do
+            if ! grep -Fxq "$package" <<< "$installed"; then
+              packages+=("$package")
+            fi
+          done
+          if (( ${#packages[@]} )); then
+            brew install "${packages[@]}"
+          fi
       - name: Configure
         run: >-
           cmake -S . -B build-ci -G Ninja
@@ -162,7 +176,14 @@ jobs:
           images=("$DIST_DIR"/*.dmg)
           [[ ${#images[@]} -eq 1 ]]
           mount="$(mktemp -d)"
-          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "${images[0]}"
+          # hdiutil create 返回后，镜像可能仍被系统短暂占用。
+          for attempt in 1 2 3; do
+            if hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "${images[0]}"; then
+              break
+            fi
+            if [[ "$attempt" == 3 ]]; then exit 1; fi
+            sleep "$((attempt * 2))"
+          done
           trap 'hdiutil detach "$mount"' EXIT
           bundle="$mount/AutoSZUWeb.app"
           version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$bundle/Contents/Info.plist")"
