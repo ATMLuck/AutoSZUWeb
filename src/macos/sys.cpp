@@ -2,7 +2,7 @@
 
 #include "app_ui.h"
 #include "config.h"
-#include "credential_crypto.h"
+#include "internal/credential_crypto.h"
 #include "file_path.h"
 #include "platform_support.h"
 

@@ -1,4 +1,4 @@
-#include "credential_crypto.h"
+#include "internal/credential_crypto.h"
 
 #include <openssl/evp.h>
 #include <openssl/rand.h>

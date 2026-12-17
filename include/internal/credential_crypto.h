@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-// Core 库内部共享模块（非公共 API，勿移入 include/）：
+// 仅供 Core 内部使用。
 // Base64 编解码、AES-256-GCM 加解密与凭据错误状态。
 // 供 src/<platform>/sys.cpp 的平台凭据实现复用，加密实现保持单份。
 namespace CredentialCrypto

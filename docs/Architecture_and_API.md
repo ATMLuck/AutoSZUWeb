@@ -97,39 +97,55 @@ AutoSZUWeb/
 ├── CMakeLists.txt               # 构建定义
 ├── README.md                    # 项目简介
 ├── docs/
-│   ├── 使用指南.md               # 安装 / 使用 / 更新 / 卸载
-│   └── 架构与API.md              # 本文档
-├── include/                     # 公共头文件（Core 对外 API）
+│   ├── user_manual.md           # 安装 / 使用 / 更新 / 卸载
+│   └── Architecture_and_API.md  # 本文档
+├── include/                     # Core 和应用层的头文件
 │   ├── app_ui.h                 # 跨平台消息框与 UI 策略
+│   ├── build_version.h.in       # 构建时生成版本与更新公钥头文件
 │   ├── cli.h                    # 命令行解析（纯函数）
+│   ├── commands.h               # CLI 命令执行与退出码
 │   ├── config.h                 # setting.json AutoAuth 读写
 │   ├── file_path.h              # 数据根目录 / 桌面 / 配置路径
+│   ├── global_cli.h             # 全局 CLI 入口管理与平台接口
+│   ├── internal/
+│   │   └── credential_crypto.h  # Core 内部凭据加密与错误状态
 │   ├── network.h                # 连通性探测与本机 IP
 │   ├── platform_support.h       # XML 转义、LaunchAgent plist 生成
+│   ├── resident.h               # 常驻进程启动、就绪检查与停止
 │   ├── runtime.h                # 监控状态机
 │   ├── single_instance.h        # SingleInstanceGuard
 │   ├── srun.h                   # SRun 协议入口
 │   ├── sys.h                    # 平台钩子（自启动/凭据/日志/CLI 支持）
 │   ├── uninstall.h              # 卸载编排
+│   ├── update.h                 # 更新检查与平台交接
+│   ├── update_http.h            # 更新请求与响应大小限制
+│   ├── update_manifest.h        # 更新清单解析与签名校验
 │   ├── user_data.h              # userdata.txt 生命周期
 │   └── web.h                    # Login 认证入口
 ├── src/
 │   ├── AutoSZUWeb.cpp           # main + 首次配置 + 常驻主循环
 │   ├── cli.cpp                  # Cli::Parse / PrintUsage
+│   ├── commands.cpp             # CLI 命令分派与输出
 │   ├── config.cpp               # AutoAuth 字段读写（原子写）
+│   ├── global_cli.cpp           # 全局 CLI 偏好与注册状态
+│   ├── resident.cpp             # 常驻进程控制与终端启动交接
 │   ├── runtime.cpp              # RunIteration / RunMonitorLoop
 │   ├── sys.cpp                  # WriteAuthLog / GetCredentialError（跨平台部分）
 │   ├── uninstall.cpp            # Uninstall::RemoveAll / RemoveSharedData
+│   ├── update_client.cpp        # 查询 Release 与下载更新
+│   ├── update_http.cpp          # macOS 更新请求（libcurl）
+│   ├── update_install.cpp       # Windows 更新安装与恢复
+│   ├── update_manifest.cpp      # 版本、清单与下载文件校验
 │   ├── user_data.cpp            # userdata.txt 模板 / 读取 / 删除
 │   ├── platform_support.cpp     # XmlEscape / BuildLaunchAgentPlist
 │   ├── web.cpp                  # Login 编排（SRun → ePortal）
 │   ├── srun.cpp                 # SRun 协议（challenge → 加密载荷 → 登录）
 │   ├── internal/
-│   │   ├── credential_crypto.h  # 内部共享：Base64 + AES-256-GCM + 错误状态
-│   │   └── credential_crypto.cpp
+│   │   └── credential_crypto.cpp # Base64、AES-256-GCM 与错误状态
 │   ├── windows/                 # Win32：DPAPI、注册表、MessageBox、延迟删除…
 │   │   ├── cli_launcher.cpp     # 控制台入口、标准句柄传递与退出码转发
-│   │   └── global_cli.cpp       # 释放内嵌启动器、管理用户 Path
+│   │   ├── global_cli.cpp       # 释放内嵌启动器、管理用户 Path
+│   │   └── update_http.cpp      # Windows 更新请求（WinHTTP）
 │   ├── macos/                   # Cocoa/Security：NSPanel、钥匙串、LaunchAgent…
 │   ├── posix/                   # macOS/Linux 共用：BSD socket 探测、flock
 │   └── linux/                   # 测试桩：stdout UI、固定测试密钥
@@ -300,7 +316,7 @@ Runtime::RunMonitorLoop(online ? ConnectionState::Online : ConnectionState::Offl
 | macOS | 登录钥匙串保存 32 字节随机密钥（`kSecClassGenericPassword`，service `com.autoszuweb.AutoSZUWeb`，account `credential-encryption-key`；首次自动生成，`SecItemDuplicateItem` 竞态时回退重读）；加密用随机 IV 的 AES-256-GCM | `v1:` + Base64(IV ‖ 密文 ‖ GCM tag) |
 | Linux（桩） | 固定 32 字节测试密钥（`AutoSZUWeb-Linux-Test-Key-000001`），仅用于逻辑测试 | 同 macOS 格式 |
 
-AES-GCM 与 Base64 的单份实现放在 Core 内部共享模块 `src/internal/credential_crypto`（`CredentialCrypto` 命名空间），供各平台 `sys.cpp` 的 `EncryptStr`/`DecryptStr` 复用，并维护 `thread_local` 错误状态（`SetError`/`ClearError`/`GetError`，经 `GetCredentialError()` 对外查询）。
+`CredentialCrypto` 在 `include/internal/credential_crypto.h` 中声明，在 `src/internal/credential_crypto.cpp` 中实现。各平台的 `sys.cpp` 按需复用 Base64 和 AES-256-GCM。模块通过 `SetError`、`ClearError` 和 `GetError` 维护线程局部错误状态，调用方通过 `GetCredentialError()` 查询。
 
 安全边界与已知限制：
 
@@ -312,7 +328,7 @@ AES-GCM 与 Base64 的单份实现放在 Core 内部共享模块 `src/internal/c
 
 ## 7. 模块 API 参考
 
-以下为 `include/` 全部公共模块（及内部共享模块）的接口语义。除特别说明外，字符串均为 UTF-8，路径为 `std::filesystem::path`。
+以下介绍 `include/` 中的主要模块。除特别说明外，字符串均为 UTF-8，路径为 `std::filesystem::path`。
 
 ### 7.1 Cli — 命令行解析（`include/cli.h`）
 
@@ -571,9 +587,9 @@ namespace PlatformSupport
 
 `BuildLaunchAgentPlist` 生成 macOS LaunchAgent plist 全文：Label `com.autoszuweb.AutoSZUWeb`、`RunAtLoad=true`、`KeepAlive=false`、`LimitLoadToSessionType=Aqua`、可执行文件路径与标准输出/错误重定向均经 `XmlEscape`。
 
-### 7.13 CredentialCrypto — 内部共享加密模块（`src/internal/credential_crypto.h`）
+### 7.13 CredentialCrypto — 内部共享加密模块（`include/internal/credential_crypto.h`）
 
-> 非公共 API（不入 `include/`），供各平台 `sys.cpp` 复用，保证加解密实现单份。
+> 仅供 Core 内部使用。各平台的 `sys.cpp` 通过 `#include "internal/credential_crypto.h"` 引入该接口。
 
 ```cpp
 namespace CredentialCrypto

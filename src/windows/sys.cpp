@@ -3,7 +3,7 @@
 #include <cstdlib>
 
 #include "app_ui.h"
-#include "credential_crypto.h"
+#include "internal/credential_crypto.h"
 
 #include <algorithm>
 #include <filesystem>

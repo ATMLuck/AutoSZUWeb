@@ -1,4 +1,4 @@
-#include "../global_cli.h"
+#include "global_cli.h"
 #include "config.h"
 #include "sys.h"
 

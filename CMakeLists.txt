@@ -51,9 +51,9 @@ if(APPLE)
 endif()
 
 add_library(AutoSZUWebCore STATIC ${AUTOSZUWEB_CORE_SOURCES})
-target_include_directories(AutoSZUWebCore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_include_directories(AutoSZUWebCore PUBLIC ${CMAKE_CURRENT_BINARY_DIR}/generated)
-target_include_directories(AutoSZUWebCore PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/internal)
+target_include_directories(AutoSZUWebCore PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_compile_features(AutoSZUWebCore PUBLIC cxx_std_17)
 # Core 使用 nlohmann/json（config.cpp）。MSYS2 环境没有 CMake 配置包，
 # 头文件位于编译器默认包含路径；其余环境在找到配置包时链接目标以获得包含路径。
@@ -69,7 +69,6 @@ if(WIN32)
         src/windows/file_path.cpp
         src/windows/network.cpp
         src/windows/single_instance.cpp)
-    target_include_directories(AutoSZUWebCore PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     if(MINGW AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/lib/libcrypto.a")
         target_link_libraries(AutoSZUWebCore PUBLIC
             "${CMAKE_CURRENT_SOURCE_DIR}/lib/libcrypto.a")
@@ -135,9 +134,6 @@ if(WIN32 OR APPLE)
         add_executable(AutoSZUWeb ${AUTOSZUWEB_APP_SOURCES})
     endif()
 
-    target_include_directories(AutoSZUWeb PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(AutoSZUWeb PRIVATE AutoSZUWebCore)
 
     if(WIN32)
